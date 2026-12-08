@@ -13,6 +13,7 @@ from logic.redaction_logic import (
     render_pdf_page_to_png_bytes,
     PII_PATTERNS,
 )
+from ui_utils.ui_components import render_empty_state, render_page_header
 
 def init_redaction_state():
     defaults = {
@@ -111,21 +112,16 @@ def show_final_report(report):
 def show_pdf_redaction_ui():
     init_redaction_state()
 
-    # SaaS Header
-    st.markdown("""
-    <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 0.5rem;">
-        <div>
-            <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 6px;">
-                <span class="badge-soft-indigo">Privacy & Security</span>
-                <span class="badge-soft-success">Deep Redaction Engine</span>
-            </div>
-            <h2 style="margin: 0; font-weight: 800; letter-spacing: -0.02em; color: #0F172A;">Redaction AI - Che Thông tin Nhạy cảm</h2>
-            <p style="color: #475569; font-size: 14px; margin: 4px 0 0 0;">
-                Tự động dò quét và xóa bỏ vĩnh viễn dữ liệu định danh cá nhân (Email, SĐT, CCCD, MST, Tài khoản) khỏi luồng nhị phân PDF.
-            </p>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    render_page_header(
+        title="Che Thông tin Nhạy cảm (AI Redaction)",
+        description="Tự động quét và xóa vĩnh viễn dữ liệu định danh cá nhân (Email, SĐT, CCCD, MST, Số tài khoản) trực tiếp khỏi luồng PDF.",
+        breadcrumb="Bảo mật PII / Deep Redaction",
+        badges=[
+            {"text": "Xóa vĩnh viễn text lớp dưới", "type": "success"},
+            {"text": "Privacy Guard", "type": "info"},
+        ],
+        icon="shield",
+    )
 
     uploaded_file = st.file_uploader(
         "Tải lên tập tin PDF cần bảo vệ:",
@@ -135,15 +131,11 @@ def show_pdf_redaction_ui():
     )
 
     if not uploaded_file:
-        st.markdown("""
-        <div style="background-color: #FFFFFF; border: 1px dashed #CBD5E1; border-radius: 12px; padding: 2.5rem 1.5rem; text-align: center; margin-top: 1rem;">
-            <div style="font-size: 32px; margin-bottom: 8px;">🛡️</div>
-            <div style="font-weight: 700; color: #0F172A; font-size: 15px;">Chưa có tài liệu PDF nào được tải lên</div>
-            <div style="color: #64748B; font-size: 13.5px; max-width: 460px; margin: 4px auto 0 auto;">
-                Tải lên tập tin PDF để hệ thống tự động nhận diện các mẫu thông tin bảo mật và bôi đen an toàn tuyệt đối.
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
+        render_empty_state(
+            icon="shield",
+            title="Chưa có tài liệu PDF nào được tải lên",
+            description="Tải lên một tệp PDF phía trên để hệ thống tự động phát hiện và xóa vĩnh viễn thông tin cá nhân nhạy cảm.",
+        )
         return
 
     if uploaded_file.name != st.session_state.redaction_last_filename:

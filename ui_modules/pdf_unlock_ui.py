@@ -2,12 +2,20 @@
 import streamlit as st
 from logic.pdf_security_logic import unlock_pdf # Đảm bảo import đúng
 from ui_utils.fun_meme import display_random_meme
+from ui_utils.ui_components import render_empty_state, render_page_header
 
 def show_pdf_unlock_ui():
-    st.markdown("<h1 style='text-align: center;'>🔓 Mở khóa PDF</h1>", unsafe_allow_html=True)
-    st.markdown("<p style='text-align: center;'>Tải lên file PDF được bảo vệ để cố gắng loại bỏ mật khẩu và các hạn chế về quyền.</p>", unsafe_allow_html=True)
-    st.info("💡 **Lưu ý:** Nếu file PDF yêu cầu mật khẩu để mở (User Password), bạn cần cung cấp mật khẩu đó. Tính năng này không dùng để 'bẻ khóa' PDF mà bạn không có quyền truy cập.")
-    st.markdown("---")
+    render_page_header(
+        title="Mở khóa PDF",
+        description="Gỡ bỏ mật khẩu mở tệp và hạn chế quyền truy cập cho các tài liệu PDF mà bạn có mật khẩu hợp lệ.",
+        breadcrumb="Công cụ PDF & Văn bản / PDF Unlock",
+        badges=[
+            {"text": "Authorized Unlock", "type": "info"},
+            {"text": "Local Processing", "type": "success"},
+        ],
+        icon="unlock",
+    )
+    st.info("**Lưu ý:** Nếu file PDF yêu cầu mật khẩu để mở (User Password), bạn cần cung cấp mật khẩu đó. Tính năng này chỉ hỗ trợ gỡ bảo vệ cho tệp bạn có quyền truy cập.")
 
     # Khởi tạo session state cho module này
     if 'pulk_unlocked_pdf_bytes' not in st.session_state:
@@ -70,7 +78,11 @@ def show_pdf_unlock_ui():
             if 'display_random_meme' in globals() and callable(globals()['display_random_meme']):
                 display_random_meme()
     else:
-        st.info("Vui lòng tải lên một file PDF để bắt đầu.")
+        render_empty_state(
+            icon="unlock",
+            title="Chưa có tệp PDF nào được tải lên",
+            description="Tải lên tệp PDF phía trên và nhập mật khẩu hiện tại (nếu có) để gỡ bỏ lớp bảo vệ.",
+        )
         if st.session_state.pulk_uploaded_filename is not None: # Reset nếu file bị gỡ
             st.session_state.pulk_unlocked_pdf_bytes = None
             st.session_state.pulk_uploaded_filename = None

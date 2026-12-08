@@ -17,10 +17,11 @@ def show_version_manager_ui(api_key_for_analysis):
         {"text": "Local Archive", "type": "neutral"},
     ]
     render_page_header(
-        title="Document Storage & Version History",
-        description="Lưu trữ an toàn, theo dõi tiến trình chỉnh sửa và phục hồi các phiên bản tài liệu quan trọng.",
-        breadcrumb="AI DOCUMENT / DOCUMENT STORAGE",
-        badges=badges
+        title="Quản lý Phiên bản Tài liệu",
+        description="Lưu trữ an toàn, theo dõi lịch sử chỉnh sửa và khôi phục các phiên bản tài liệu quan trọng.",
+        breadcrumb="AI Tài liệu / Lưu trữ & Phiên bản",
+        badges=badges,
+        icon="folder",
     )
 
     if 'vm_doc_id' not in st.session_state: st.session_state.vm_doc_id = ""

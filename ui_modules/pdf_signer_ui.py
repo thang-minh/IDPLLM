@@ -5,11 +5,19 @@ from PIL import Image # Để lấy kích thước ảnh preview chữ ký
 # Import các hàm logic từ thư mục logic
 from logic.pdf_signer_logic import sign_pdf
 from ui_utils.fun_meme import display_random_meme
+from ui_utils.ui_components import render_page_header
 
 def show_pdf_signer_ui():
-    st.markdown("<h1 style='text-align: center;'>✍️ Ký và Đóng dấu số PDF</h1>", unsafe_allow_html=True)
-    st.markdown("<p style='text-align: center;'>Tải lên file PDF và ảnh chữ ký/dấu của bạn để dễ dàng chèn vào tài liệu.</p>", unsafe_allow_html=True)
-    st.markdown("---")
+    render_page_header(
+        title="Ký & Đóng dấu Số PDF",
+        description="Tải lên tài liệu PDF và ảnh chữ ký hoặc con dấu (PNG/JPG) để chèn chính xác theo tọa độ và kích thước mong muốn.",
+        breadcrumb="Công cụ PDF & Văn bản / PDF Signer",
+        badges=[
+            {"text": "Signature & Stamp", "type": "info"},
+            {"text": "Local Processing", "type": "success"},
+        ],
+        icon="pen",
+    )
 
     if 'ps_signed_pdf_bytes' not in st.session_state: st.session_state.ps_signed_pdf_bytes = None
     if 'ps_last_pdf_name' not in st.session_state: st.session_state.ps_last_pdf_name = None

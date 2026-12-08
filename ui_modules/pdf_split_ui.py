@@ -4,11 +4,19 @@ import fitz # Để lấy số trang hiển thị cho người dùng
 import io
 from logic.pdf_utils import split_pdf, create_zip_from_files_data # Import hàm logic
 from ui_utils.fun_meme import display_random_meme # Tùy chọn
+from ui_utils.ui_components import render_empty_state, render_page_header
 
 def show_pdf_split_ui():
-    st.markdown("<h1 style='text-align: center;'>✂️ Tách file PDF</h1>", unsafe_allow_html=True)
-    st.markdown("<p style='text-align: center;'>Tải lên file PDF và chọn cách bạn muốn tách nó thành các file nhỏ hơn.</p>", unsafe_allow_html=True)
-    st.markdown("---")
+    render_page_header(
+        title="Tách trang PDF",
+        description="Chia nhỏ tệp PDF thành từng trang riêng lẻ hoặc theo khoảng trang tùy chọn và tải xuống dạng PDF/ZIP.",
+        breadcrumb="Công cụ PDF & Văn bản / PDF Split",
+        badges=[
+            {"text": "Custom Ranges", "type": "info"},
+            {"text": "ZIP Export", "type": "success"},
+        ],
+        icon="scissors",
+    )
 
     # Session state
     if 'psplit_output_files_data' not in st.session_state:
@@ -146,7 +154,11 @@ def show_pdf_split_ui():
                  display_random_meme()
 
     else:
-        st.info("Vui lòng tải lên một file PDF để bắt đầu quá trình tách file.")
+        render_empty_state(
+            icon="scissors",
+            title="Chưa có tệp PDF nào được tải lên",
+            description="Tải lên tệp PDF phía trên để tách theo từng trang hoặc theo khoảng trang tùy chỉnh.",
+        )
         if st.session_state.psplit_uploaded_filename is not None: # Reset nếu file bị gỡ
             st.session_state.psplit_output_files_data = []
             st.session_state.psplit_zip_bytes = None

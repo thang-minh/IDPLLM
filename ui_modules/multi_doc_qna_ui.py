@@ -11,6 +11,7 @@ from logic.multi_doc_qna_logic import (
     get_answer_from_llm_with_context
 )
 from ui_utils.fun_meme import display_random_meme
+from ui_utils.ui_components import render_page_header, render_pipeline_stepper
 
 # =========================================================
 # HELPER FUNCTIONS & STATE
@@ -31,26 +32,11 @@ def init_session_state_mdqna():
 
 def render_pipeline_tracker(current_step: int):
     steps = [
-        ("1. Nạp Tài liệu PDF", 1),
-        ("2. Xây dựng Vector FAISS", 2),
-        ("3. Hỏi đáp RAG & Đối thoại", 3)
+        ("Nạp Tài liệu PDF", 1),
+        ("Xây dựng Vector FAISS", 2),
+        ("Hỏi đáp RAG", 3),
     ]
-    html_parts = []
-    for label, step_idx in steps:
-        if step_idx < current_step:
-            cls = "pipeline-step completed"
-            icon = "✓"
-        elif step_idx == current_step:
-            cls = "pipeline-step active"
-            icon = "●"
-        else:
-            cls = "pipeline-step"
-            icon = "○"
-        html_parts.append(f'<span class="{cls}">{icon} {label}</span>')
-
-    separator = '<span class="pipeline-separator"> ➔ </span>'
-    bar_html = f'<div class="pipeline-step-bar">{separator.join(html_parts)}</div>'
-    st.markdown(bar_html, unsafe_allow_html=True)
+    render_pipeline_stepper(steps, current_step)
 
 # =========================================================
 # MAIN MULTI-DOC Q&A UI (RAG ENGINE)
@@ -59,21 +45,16 @@ def render_pipeline_tracker(current_step: int):
 def show_multi_doc_qna_ui(api_key, poppler_path_env=None):
     init_session_state_mdqna()
 
-    # SaaS Header
-    st.markdown("""
-    <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 0.5rem;">
-        <div>
-            <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 6px;">
-                <span class="saas-badge saas-badge-indigo">RAG Knowledge Engine</span>
-                <span class="saas-badge saas-badge-success">FAISS Vector Search</span>
-            </div>
-            <h2 style="margin: 0; font-weight: 800; letter-spacing: -0.02em;">Hỏi đáp & Tìm kiếm Đa Tài liệu</h2>
-            <p style="color: #64748B; font-size: 14px; margin: 4px 0 0 0;">
-                Truy vấn ngữ nghĩa và tương tác với kho tài liệu bằng mô hình nhúng vector Sentence-Transformers và LLM RAG.
-            </p>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    render_page_header(
+        title="Hỏi đáp & Tìm kiếm Đa Tài liệu",
+        description="Lập chỉ mục vector FAISS trên nhiều tệp PDF cùng lúc và đặt câu hỏi ngữ nghĩa có trích dẫn đoạn nguồn.",
+        breadcrumb="Tri thức & Hỏi đáp / FAISS RAG",
+        badges=[
+            {"text": "FAISS Vector Search", "type": "success"},
+            {"text": "LLM Ready" if api_key else "Thiếu LLM Key", "type": "info" if api_key else "warning"},
+        ],
+        icon="message",
+    )
 
     # Xác định step hiện tại cho Tracker
     step = 1

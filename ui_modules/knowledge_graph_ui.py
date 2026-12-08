@@ -70,10 +70,11 @@ def show_knowledge_graph_ui(api_key, poppler_path_env=None):
         {"text": "Entity Linking", "type": "neutral"},
     ]
     render_page_header(
-        title="Knowledge Graph & Entity Linking",
-        description="Trực quan hóa mạng lưới quan hệ thực thể, phát hiện liên kết chéo giữa nhiều tài liệu (Hợp đồng, Hóa đơn, Mã dự án).",
-        breadcrumb="AI KNOWLEDGE / KNOWLEDGE GRAPH",
-        badges=badges
+        title="Sơ đồ Tri thức (Knowledge Graph)",
+        description="Trực quan hóa mạng lưới quan hệ thực thể và phát hiện liên kết chéo giữa nhiều tài liệu (Hợp đồng, Hóa đơn, Dự án).",
+        breadcrumb="Tri thức & Hỏi đáp / Knowledge Graph",
+        badges=badges,
+        icon="network",
     )
 
     uploaded_files = st.file_uploader(

@@ -12,6 +12,7 @@ from logic.common_processing import (
 )
 from logic.document_classifier_logic import classify_document_phobert
 from ui_utils.fun_meme import display_random_meme
+from ui_utils.ui_components import render_page_header, render_pipeline_stepper
 
 # =========================================================
 # HELPER FUNCTIONS & PIPELINE TRACKER
@@ -19,26 +20,11 @@ from ui_utils.fun_meme import display_random_meme
 
 def render_pipeline_tracker(current_step: int):
     steps = [
-        ("1. Nguồn PDF / Text", 1),
-        ("2. PhoBERT Phân loại", 2),
-        ("3. Phân tích Sâu LLM", 3)
+        ("Nguồn PDF / Văn bản", 1),
+        ("PhoBERT Phân loại", 2),
+        ("Phân tích sâu LLM", 3),
     ]
-    html_parts = []
-    for label, step_idx in steps:
-        if step_idx < current_step:
-            cls = "pipeline-step completed"
-            icon = "✓"
-        elif step_idx == current_step:
-            cls = "pipeline-step active"
-            icon = "●"
-        else:
-            cls = "pipeline-step"
-            icon = "○"
-        html_parts.append(f'<span class="{cls}">{icon} {label}</span>')
-
-    separator = '<span class="pipeline-separator"> ➔ </span>'
-    bar_html = f'<div class="pipeline-step-bar">{separator.join(html_parts)}</div>'
-    st.markdown(bar_html, unsafe_allow_html=True)
+    render_pipeline_stepper(steps, current_step)
 
 def build_llm_document_analysis_prompt(text: str, phobert_result: dict):
     label = "Không xác định"
@@ -89,21 +75,16 @@ NỘI DUNG TÀI LIỆU:
 # =========================================================
 
 def show_main_smartdoc_ui(api_key, poppler_path_env):
-    # SaaS Header
-    st.markdown("""
-    <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 0.5rem;">
-        <div>
-            <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 6px;">
-                <span class="saas-badge saas-badge-indigo">NLP Document Intelligence</span>
-                <span class="saas-badge saas-badge-success">PhoBERT Fine-tuned</span>
-            </div>
-            <h2 style="margin: 0; font-weight: 800; letter-spacing: -0.02em;">Trí tuệ Tài liệu & Phân loại PhoBERT</h2>
-            <p style="color: #64748B; font-size: 14px; margin: 4px 0 0 0;">
-                Quy trình 3 bước: Nguồn PDF/Văn bản ➔ Trích xuất văn bản & Phân loại PhoBERT local ➔ LLM phân tích sâu & Đối thoại.
-            </p>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    render_page_header(
+        title="Phân tích & Phân loại Tài liệu PDF",
+        description="Trích xuất văn bản hoặc OCR từ PDF, phân loại tài liệu tiếng Việt cục bộ bằng PhoBERT và phân tích sâu bằng LLM.",
+        breadcrumb="AI Tài liệu / PhoBERT + LLM",
+        badges=[
+            {"text": "PhoBERT Fine-tuned", "type": "success"},
+            {"text": "LLM Ready" if api_key else "Thiếu LLM Key", "type": "info" if api_key else "warning"},
+        ],
+        icon="cpu",
+    )
 
     # State defaults
     defaults = {

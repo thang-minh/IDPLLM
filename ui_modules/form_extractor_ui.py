@@ -105,10 +105,11 @@ def show_form_extractor_ui(api_key):
         {"text": "● LLM Configured" if sys_status["llm"] else "○ LLM Missing", "type": "indigo" if sys_status["llm"] else "error"},
     ]
     render_page_header(
-        title="Document Extraction",
-        description="Extract structured information from forms and documents using AI-powered classification, OCR and LLM.",
-        breadcrumb="AI DOCUMENT / FORM EXTRACTION",
-        badges=badges
+        title="Trích xuất Form & Giấy tờ (Ảnh)",
+        description="Nhận diện loại tài liệu bằng EfficientNetV2B0, chạy OCR và bóc tách dữ liệu có cấu trúc sang JSON bằng LLM.",
+        breadcrumb="AI Tài liệu / Trích xuất Form",
+        badges=badges,
+        icon="scan",
     )
 
     # B. Processing Pipeline Stepper (Mục 6.B)

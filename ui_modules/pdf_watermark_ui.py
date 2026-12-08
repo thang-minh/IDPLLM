@@ -2,6 +2,7 @@
 import streamlit as st
 from logic.pdf_utils import add_text_watermark_to_pdf, add_image_watermark_to_pdf # Import hàm logic
 from ui_utils.fun_meme import display_random_meme # Tùy chọn
+from ui_utils.ui_components import render_empty_state, render_page_header
 import os # Để kiểm tra file font
 
 # Danh sách font cơ bản (PyMuPDF hỗ trợ các font này mà không cần file ngoài)
@@ -19,9 +20,16 @@ AVAILABLE_FONTS_PDF_STANDARD = {
 
 
 def show_pdf_watermark_ui():
-    st.markdown("<h1 style='text-align: center;'>💧 Đóng dấu Watermark cho PDF</h1>", unsafe_allow_html=True)
-    st.markdown("<p style='text-align: center;'>Thêm dấu bản quyền, thông tin nhận dạng hoặc trạng thái cho tài liệu PDF của bạn.</p>", unsafe_allow_html=True)
-    st.markdown("---")
+    render_page_header(
+        title="Đóng dấu Watermark PDF",
+        description="Chèn dấu chìm văn bản hoặc logo hình ảnh với độ mờ, góc xoay và vị trí tùy biến lên các trang PDF.",
+        breadcrumb="Công cụ PDF & Văn bản / Watermark",
+        badges=[
+            {"text": "Text & Image", "type": "info"},
+            {"text": "Local Processing", "type": "success"},
+        ],
+        icon="droplet",
+    )
 
     # Session state
     if 'pwm_watermarked_pdf_bytes' not in st.session_state:
@@ -212,7 +220,11 @@ def show_pdf_watermark_ui():
                     display_random_meme()
 
     else:
-        st.info("Vui lòng tải lên một file PDF để bắt đầu đóng dấu watermark.")
+        render_empty_state(
+            icon="droplet",
+            title="Chưa có tệp PDF nào được tải lên",
+            description="Tải lên tệp PDF phía trên để chèn watermark văn bản hoặc hình ảnh bảo vệ bản quyền.",
+        )
         if st.session_state.pwm_uploaded_pdf_name is not None: # Reset nếu file bị gỡ
             st.session_state.pwm_watermarked_pdf_bytes = None
             st.session_state.pwm_uploaded_pdf_name = None

@@ -3,6 +3,7 @@ import streamlit as st
 import fitz # Cần fitz để lấy các hằng số ENCRYPT_
 from logic.pdf_security_logic import protect_pdf # Đảm bảo import đúng
 from ui_utils.fun_meme import display_random_meme
+from ui_utils.ui_components import render_empty_state, render_page_header
 
 ENCRYPTION_METHODS_DISPLAY = { # Tên hiển thị và giá trị hằng số
     "AES 256-bit (Rất mạnh, Khuyến nghị)": fitz.PDF_ENCRYPT_AES_256,
@@ -11,9 +12,16 @@ ENCRYPTION_METHODS_DISPLAY = { # Tên hiển thị và giá trị hằng số
 }
 
 def show_pdf_protect_ui():
-    st.markdown("<h1 style='text-align: center;'>🔒 Bảo vệ PDF bằng Mật khẩu & Quyền</h1>", unsafe_allow_html=True)
-    st.markdown("<p style='text-align: center;'>Thêm mật khẩu mở file, mật khẩu quyền và thiết lập các hạn chế cho file PDF của bạn.</p>", unsafe_allow_html=True)
-    st.markdown("---")
+    render_page_header(
+        title="Bảo vệ PDF bằng Mật khẩu & Quyền",
+        description="Mã hóa tài liệu bằng chuẩn AES-256, đặt mật khẩu mở tệp và kiểm soát quyền in ấn, sao chép hoặc chỉnh sửa.",
+        breadcrumb="Công cụ PDF & Văn bản / PDF Protect",
+        badges=[
+            {"text": "AES-256 Encryption", "type": "success"},
+            {"text": "Access Control", "type": "info"},
+        ],
+        icon="lock",
+    )
 
     # Khởi tạo session state
     if 'pprot_protected_pdf_bytes' not in st.session_state:
@@ -140,7 +148,11 @@ def show_pdf_protect_ui():
             if 'display_random_meme' in globals() and callable(globals()['display_random_meme']):
                 display_random_meme()
     else:
-        st.info("Vui lòng tải lên một file PDF để bắt đầu bảo vệ.")
+        render_empty_state(
+            icon="lock",
+            title="Chưa có tệp PDF nào được tải lên",
+            description="Tải lên tệp PDF phía trên để đặt mật khẩu mã hóa và thiết lập giới hạn quyền truy cập.",
+        )
         if st.session_state.pprot_uploaded_filename is not None: # Reset nếu file bị gỡ
             st.session_state.pprot_protected_pdf_bytes = None
             st.session_state.pprot_uploaded_filename = None

@@ -4,23 +4,19 @@ import pandas as pd
 
 from logic.table_extractor import extract_tables_from_pdf, dataframe_to_excel_bytes
 from ui_utils.fun_meme import display_random_meme
+from ui_utils.ui_components import render_empty_state, render_page_header
 
 def show_table_extractor_ui():
-    # Header chuẩn SaaS
-    st.markdown("""
-    <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 0.5rem;">
-        <div>
-            <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 6px;">
-                <span class="badge-soft-indigo">Structured Data</span>
-                <span class="badge-soft-success">PDF Table Parser</span>
-            </div>
-            <h2 style="margin: 0; font-weight: 800; letter-spacing: -0.02em; color: #0F172A;">Trích xuất Bảng từ PDF</h2>
-            <p style="color: #475569; font-size: 14px; margin: 4px 0 0 0;">
-                Tự động nhận diện cấu trúc hàng - cột trong tài liệu PDF và xuất sang định dạng Excel / CSV.
-            </p>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    render_page_header(
+        title="Trích xuất Bảng từ PDF",
+        description="Tự động nhận diện cấu trúc hàng và cột trong tài liệu PDF, xem trước dữ liệu và xuất nhanh sang Excel hoặc CSV.",
+        breadcrumb="Công cụ PDF & Văn bản / Table Parser",
+        badges=[
+            {"text": "Excel / CSV Export", "type": "success"},
+            {"text": "Structured Data", "type": "info"},
+        ],
+        icon="table",
+    )
 
     if 'te_extracted_tables' not in st.session_state:
         st.session_state.te_extracted_tables = []
@@ -36,15 +32,11 @@ def show_table_extractor_ui():
     )
 
     if not uploaded_pdf_file:
-        st.markdown("""
-        <div style="background-color: #FFFFFF; border: 1px dashed #CBD5E1; border-radius: 12px; padding: 2.5rem 1.5rem; text-align: center; margin-top: 1rem;">
-            <div style="font-size: 32px; margin-bottom: 8px;">📋</div>
-            <div style="font-weight: 700; color: #0F172A; font-size: 15px;">Chưa có tài liệu PDF nào được tải lên</div>
-            <div style="color: #64748B; font-size: 13.5px; max-width: 440px; margin: 4px auto 0 auto;">
-                Hãy tải lên một tệp PDF chứa các bảng biểu, báo cáo tài chính hoặc hóa đơn để tiến hành bóc tách dữ liệu có cấu trúc.
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
+        render_empty_state(
+            icon="table",
+            title="Chưa có tài liệu PDF nào được tải lên",
+            description="Tải lên tệp PDF chứa bảng biểu, báo cáo tài chính hoặc hóa đơn để tự động bóc tách dữ liệu có cấu trúc.",
+        )
         st.session_state.te_extracted_tables = []
         st.session_state.te_last_filename = None
         return

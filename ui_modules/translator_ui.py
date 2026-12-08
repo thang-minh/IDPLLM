@@ -3,6 +3,7 @@ import streamlit as st
 import asyncio
 from logic.translator_logic import translate_text_with_llm # Import hàm logic
 from ui_utils.fun_meme import display_random_meme
+from ui_utils.ui_components import render_page_header
 
 # Danh sách ngôn ngữ phổ biến (mã ISO 639-1 và tên tiếng Việt)
 # Bạn có thể mở rộng danh sách này
@@ -27,9 +28,16 @@ LANGUAGE_CODES = {v: k for k, v in SUPPORTED_LANGUAGES.items()}
 
 
 def show_translator_ui(api_key: str):
-    st.markdown("<h1 style='text-align: center;'>🌐 Dịch Văn bản Đa Ngôn ngữ</h1>", unsafe_allow_html=True)
-    st.markdown("<p style='text-align: center;'>Nhập văn bản cần dịch, chọn ngôn ngữ nguồn và ngôn ngữ đích, sau đó để AI thực hiện phần còn lại!</p>", unsafe_allow_html=True)
-    st.markdown("---")
+    render_page_header(
+        title="Dịch Văn bản Đa Ngôn ngữ",
+        description="Dịch thuật tài liệu chuyên sâu giữa 11 ngôn ngữ phổ biến, giữ nguyên văn phong và thuật ngữ ngữ cảnh.",
+        breadcrumb="Công cụ PDF & Văn bản / AI Translator",
+        badges=[
+            {"text": "11+ Ngôn ngữ", "type": "info"},
+            {"text": "LLM Ready" if api_key else "Thiếu LLM Key", "type": "success" if api_key else "warning"},
+        ],
+        icon="languages",
+    )
 
     # Khởi tạo session state
     if 'trans_input_text' not in st.session_state:
