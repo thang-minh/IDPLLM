@@ -8,11 +8,19 @@ from logic.pdf_utils import manipulate_pdf_pages, add_text_overlay_to_page, get_
 # (Hoặc logic.pdf_edit_logic nếu bạn tạo file riêng)
 # Đảm bảo get_page_list cũng được import nếu manipulate_pdf_pages hoặc các hàm khác cần nó
 from ui_utils.fun_meme import display_random_meme
+from ui_utils.ui_components import render_empty_state, render_page_header
 
 def show_pdf_editor_ui():
-    st.markdown("<h1 style='text-align: center;'>✏️ Biên tập PDF Cơ bản</h1>", unsafe_allow_html=True)
-    st.markdown("<p style='text-align: center;'>Thực hiện các thao tác cơ bản như xoay, xóa, sắp xếp lại trang và thêm chú thích văn bản.</p>", unsafe_allow_html=True)
-    st.markdown("---")
+    render_page_header(
+        title="Biên tập Trang PDF",
+        description="Xem trước trang, xoay, xóa, sắp xếp lại thứ tự và chèn thêm chú thích văn bản trực tiếp vào tệp PDF.",
+        breadcrumb="Công cụ PDF & Văn bản / PDF Editor",
+        badges=[
+            {"text": "PyMuPDF Engine", "type": "info"},
+            {"text": "Local Editing", "type": "success"},
+        ],
+        icon="edit",
+    )
 
     # Session state cho module này
     if 'pe_pdf_bytes' not in st.session_state:

@@ -4,23 +4,19 @@ import io
 
 from logic.compare_logic import extract_text_from_image_for_compare, compare_texts_to_html
 from ui_utils.fun_meme import display_random_meme
+from ui_utils.ui_components import render_page_header
 
 def show_compare_module_ui():
-    # Header chuẩn SaaS
-    st.markdown("""
-    <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 0.5rem;">
-        <div>
-            <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 6px;">
-                <span class="badge-soft-indigo">Visual Diff</span>
-                <span class="badge-soft-success">OCR Comparison</span>
-            </div>
-            <h2 style="margin: 0; font-weight: 800; letter-spacing: -0.02em; color: #0F172A;">So sánh Nội dung Tài liệu (Ảnh)</h2>
-            <p style="color: #475569; font-size: 14px; margin: 4px 0 0 0;">
-                Tải lên 2 phiên bản ảnh chụp/scan của tài liệu để OCR và so sánh từng ký tự khác biệt (Diff Viewer).
-            </p>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    render_page_header(
+        title="So sánh Nội dung Tài liệu (Ảnh)",
+        description="Tải lên 2 phiên bản ảnh chụp hoặc bản scan để chạy OCR và tô sáng chính xác từng khác biệt nội dung.",
+        breadcrumb="Công cụ PDF & Văn bản / Visual Diff",
+        badges=[
+            {"text": "OCR Comparison", "type": "success"},
+            {"text": "Side-by-Side Diff", "type": "info"},
+        ],
+        icon="compare",
+    )
 
     if 'cm_text1' not in st.session_state: st.session_state.cm_text1 = ""
     if 'cm_text2' not in st.session_state: st.session_state.cm_text2 = ""

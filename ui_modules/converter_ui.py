@@ -3,22 +3,19 @@ import streamlit as st
 import tempfile
 import os
 from logic.converter_logic import images_to_pdf, pdf_to_word, word_to_pdf
+from ui_utils.ui_components import render_page_header
 
 def show_converter_ui():
-    st.markdown("""
-    <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 0.5rem;">
-        <div>
-            <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 6px;">
-                <span class="badge-soft-indigo">Document Tools</span>
-                <span class="badge-soft-success">Offline Converter</span>
-            </div>
-            <h2 style="margin: 0; font-weight: 800; letter-spacing: -0.02em; color: #0F172A;">Chuyển đổi Định dạng Tài liệu (Local)</h2>
-            <p style="color: #475569; font-size: 14px; margin: 4px 0 0 0;">
-                Chuyển đổi tốc độ cao giữa các định dạng Ảnh, PDF và tài liệu Microsoft Word hoàn toàn trên máy cục bộ.
-            </p>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    render_page_header(
+        title="Chuyển đổi Định dạng Tài liệu",
+        description="Chuyển đổi nhanh giữa Ảnh, PDF và Microsoft Word (.docx) hoàn toàn cục bộ trên máy.",
+        breadcrumb="Công cụ PDF & Văn bản / Local Converter",
+        badges=[
+            {"text": "Offline Processing", "type": "success"},
+            {"text": "IMG · PDF · DOCX", "type": "info"},
+        ],
+        icon="convert",
+    )
 
     tab1, tab2, tab3 = st.tabs(["🖼️ Ghép Ảnh sang PDF", "📝 PDF sang Word (.docx)", "📄 Word sang PDF"])
 

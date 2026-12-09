@@ -342,6 +342,7 @@ def show_home_dashboard():
             if st.button("Open Document Q&A →", key="dash_btn_rag", type="primary", use_container_width=True):
                 navigate_to("Document Q&A")
 
+
 # =========================================================
 # 6. SIDEBAR NAVIGATION
 # =========================================================

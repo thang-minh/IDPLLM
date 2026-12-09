@@ -2,11 +2,19 @@
 import streamlit as st
 from logic.pdf_utils import merge_pdfs # Import hàm logic
 from ui_utils.fun_meme import display_random_meme # Tùy chọn
+from ui_utils.ui_components import render_empty_state, render_page_header
 
 def show_pdf_merge_ui():
-    st.markdown("<h1 style='text-align: center;'>📎 Hợp nhất (Ghép) nhiều file PDF</h1>", unsafe_allow_html=True)
-    st.markdown("<p style='text-align: center;'>Tải lên các file PDF bạn muốn ghép lại thành một tài liệu duy nhất. Các file sẽ được ghép theo thứ tự bạn tải lên hoặc thứ tự hiển thị.</p>", unsafe_allow_html=True)
-    st.markdown("---")
+    render_page_header(
+        title="Hợp nhất (Ghép) nhiều file PDF",
+        description="Tải lên từ 2 tệp PDF trở lên để gộp thành một tài liệu hoàn chỉnh theo đúng thứ tự đã chọn.",
+        breadcrumb="Công cụ PDF & Văn bản / PDF Merge",
+        badges=[
+            {"text": "Multi-PDF", "type": "info"},
+            {"text": "Local Processing", "type": "success"},
+        ],
+        icon="layers",
+    )
 
     if 'pm_merged_pdf_bytes' not in st.session_state:
         st.session_state.pm_merged_pdf_bytes = None
@@ -77,7 +85,11 @@ def show_pdf_merge_ui():
                  display_random_meme()
                  
     else: # Nếu không có file nào được tải lên
-        st.info("Vui lòng tải lên ít nhất hai file PDF để bắt đầu quá trình hợp nhất.")
+        render_empty_state(
+            icon="layers",
+            title="Chưa có tệp PDF nào được chọn",
+            description="Hãy tải lên ít nhất 2 tệp PDF phía trên để gộp chúng thành một tài liệu duy nhất.",
+        )
         # Reset state nếu không có file
         if st.session_state.pm_uploaded_files_count > 0:
             st.session_state.pm_merged_pdf_bytes = None

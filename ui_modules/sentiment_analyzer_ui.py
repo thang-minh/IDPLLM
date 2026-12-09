@@ -7,6 +7,7 @@ import streamlit as st
 
 from logic.sentiment_analyzer_logic import analyze_sentiment_with_groq
 from ui_utils.fun_meme import display_random_meme
+from ui_utils.ui_components import render_page_header
 
 def init_sentiment_state():
     defaults = {
@@ -151,21 +152,16 @@ def display_sentiment_history():
 def show_sentiment_analyzer_ui(api_key):
     init_sentiment_state()
 
-    # Header chuẩn SaaS
-    st.markdown("""
-    <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 0.5rem;">
-        <div>
-            <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 6px;">
-                <span class="badge-soft-indigo">NLP Analytics</span>
-                <span class="badge-soft-success">Sentiment AI</span>
-            </div>
-            <h2 style="margin: 0; font-weight: 800; letter-spacing: -0.02em; color: #0F172A;">Phân tích Cảm xúc Văn bản</h2>
-            <p style="color: #475569; font-size: 14px; margin: 4px 0 0 0;">
-                Đánh giá sắc thái cảm xúc, trích xuất từ khóa chủ đạo và đưa ra khuyến nghị phản hồi tối ưu bằng mô hình ngôn ngữ lớn.
-            </p>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
+    render_page_header(
+        title="Phân tích Cảm xúc Văn bản",
+        description="Đánh giá sắc thái tích cực/tiêu cực, trích xuất từ khóa nổi bật và đề xuất cách phản hồi chuyên nghiệp bằng AI.",
+        breadcrumb="Công cụ PDF & Văn bản / Sentiment AI",
+        badges=[
+            {"text": "NLP Analytics", "type": "info"},
+            {"text": "LLM Ready" if api_key else "Thiếu LLM Key", "type": "success" if api_key else "warning"},
+        ],
+        icon="activity",
+    )
 
     with st.container(border=True):
         st.markdown("""

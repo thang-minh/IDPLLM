@@ -8,6 +8,7 @@ PAGE_KEY = "sd_assistant_current_page"
 
 # Exact feature names from app.py; unavailable routes are filtered against NAVIGATION_GROUPS.
 GUIDES = {
+    "Feedback": ("feedback", "Mở Gửi phản hồi, chọn Báo lỗi / Góp ý / Khác, nhập nội dung, đính kèm tối đa 2 ảnh nếu cần rồi nhấn Gửi phản hồi.", ["gui phan hoi", "phan hoi", "bao loi", "gop y", "feedback"]),
     "System Status": ("home", "Xem tổng quan và chọn nhóm chức năng ở sidebar.", ["trang chu", "tong quan", "bat dau"]),
     MAIN_FEATURE: ("document", "Tải PDF hoặc nhập văn bản, chạy PhoBERT, xác nhận nhãn nếu cần rồi chọn phân tích sâu. PDF scan cần OCR hoạt động.", ["phobert", "phan loai", "ocr", "trich xuat van ban", "tri tue tai lieu"]),
     "Form Extraction": ("form", "Mở chức năng Form, tải ảnh tài liệu và sử dụng các bước nhận diện/trích xuất trên trang.", ["trich xuat form", "form", "phan loai anh"]),
@@ -56,9 +57,57 @@ def guide_feature(name, catalog):
     return f"**{name}**\n\n{body}\n\nNhóm: {info['group']}." + (f"\n\nLệnh mở nhanh: `/open {slug}`." if slug else "")
 
 
+# FAQ: question, registered route, optional task-specific explanation.
+# First four are the compact welcome screen. Remaining questions are expandable.
+FAQ_ENTRIES = (
+    ("Bắt đầu sử dụng SmartDoc", MAIN_FEATURE, "Chọn AI Document Processing, tải PDF hoặc nhập văn bản, nhấn Chạy Phân loại PhoBERT. Sau đó kiểm tra nhãn và chọn phân tích sâu nếu cần."),
+    ("Phân loại tài liệu như thế nào?", MAIN_FEATURE, "Tải PDF hoặc nhập văn bản, nhấn Chạy Phân loại PhoBERT. Hệ thống dự đoán một trong 5 nhãn: Biên bản họp, Hóa đơn GTGT, Hợp đồng lao động, CV, Khác. Kiểm tra xác suất và xác nhận hoặc sửa nhãn."),
+    ("Ghép PDF ở đâu?", "PDF Merge", None),
+    ("Trích xuất bảng ở đâu?", "Table Extractor", None),
+    ("Gửi phản hồi hoặc báo lỗi ở đâu?", "Feedback", None),
+    ("Sửa nhãn phân loại như thế nào?", MAIN_FEATURE, "Sau khi chạy PhoBERT, chọn nhãn đúng trong khu vực xác minh rồi lưu. Nếu UI đã tích hợp HITL, dự đoán gốc được giữ nguyên và phản hồi được lưu. Có thể dùng /relabel Khác rồi /confirm trên trang tài liệu nếu đã tích hợp lệnh V1."),
+    ("PDF scan không đọc được thì làm gì?", MAIN_FEATURE, "PDF scan cần OCR vì không có lớp văn bản. Kiểm tra Tesseract và ngôn ngữ vie/eng; nếu PDF vẫn không đọc được, kiểm tra cấu hình OCR của ứng dụng. Sau đó chạy lại phân loại."),
+    ("Dịch văn bản ở đâu?", "Document Translator", None),
+    ("Hỏi đáp nhiều tài liệu như thế nào?", "Document Q&A", None),
+    ("Trích xuất thông tin từ ảnh ở đâu?", "Form Extraction", None),
+    ("Tách PDF như thế nào?", "PDF Split", None),
+    ("Chỉnh sửa trang PDF ở đâu?", "PDF Editor", None),
+    ("Ký PDF ở đâu?", "PDF Signer", None),
+    ("Đóng dấu watermark ở đâu?", "PDF Watermark", None),
+    ("Đặt mật khẩu cho PDF ở đâu?", "PDF Protect", None),
+    ("Mở khóa PDF ở đâu?", "PDF Unlock", None),
+    ("Chuyển đổi tài liệu ở đâu?", "Document Converter", None),
+    ("So sánh hai tài liệu ở đâu?", "Document Comparison", None),
+    ("Che thông tin nhạy cảm ở đâu?", "AI Redaction", None),
+    ("Tạo biểu đồ tri thức ở đâu?", "Knowledge Graph", None),
+    ("Phân tích cảm xúc ở đâu?", "Sentiment Analysis", None),
+    ("Xem lịch sử phiên bản ở đâu?", "Document Storage", None),
+    ("Xem trạng thái hệ thống ở đâu?", "System Status", None),
+    ("Phân tích sâu có cần API không?", MAIN_FEATURE, "PhoBERT chạy local, không cần API. Phân tích sâu bằng LLM cần API đã cấu hình và chỉ chạy khi bạn yêu cầu. Xác minh nhãn nếu hệ thống yêu cầu trước khi phân tích."),
+)
+
+
+def available_faqs(catalog):
+    return [entry for entry in FAQ_ENTRIES if entry[1] in catalog]
+
+
+def faq_reply(message, catalog):
+    clean = normalize(message).strip(" .?!")
+    for question, name, answer in available_faqs(catalog):
+        if clean == normalize(question).strip(" .?!"):
+            if answer is None:
+                return guide_feature(name, catalog), None
+            slug = GUIDES[name][0]
+            return (f"**{name}**\n\n{answer}\n\nNhóm: {catalog[name]['group']}.\n\nLệnh mở nhanh: `/open {slug}`.", None)
+    return None
+
+
 def navigation_reply(message, catalog, current_page):
     """Return (reply, target) or None to delegate to the document router."""
     raw = message.strip()
+    faq = faq_reply(raw, catalog)
+    if faq is not None:
+        return faq
     clean = normalize(raw).strip(" .?!")
     if clean in {"/tools", "/help", "huong dan", "tro giup", "lenh tat", "co nhung chuc nang nao", "bat dau"}:
         tools = "\n".join(f"- `{('/open ' + GUIDES[n][0]) if n in GUIDES else '/open ' + n}` — {n}" for n in catalog)
