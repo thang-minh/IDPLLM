@@ -13,7 +13,7 @@ import hashlib
 import os
 import secrets
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlencode
 
 import requests
@@ -511,3 +511,110 @@ def insert_feature_usage_log(
         return resp.status_code in (200, 201, 204)
     except requests.RequestException:
         return False
+
+
+# =========================================================
+# 4. USER FEEDBACK STORAGE (SUPABASE SYNC)
+# =========================================================
+
+def submit_user_feedback_to_supabase(
+    user_id: str,
+    access_token: str,
+    user_name: str,
+    user_email: str,
+    feedback_type: str,
+    content: str,
+    attachments: Sequence[Tuple[str, str, bytes]] = (),
+    local_feedback_id: Optional[str] = None,
+) -> Tuple[bool, str, Optional[str]]:
+    """
+    Lưu feedback của người dùng lên bảng public.user_feedbacks (và ảnh đính kèm nếu có).
+    `attachments`: danh sách tuple (filename, mime_type, raw_bytes).
+    Trả về (success, message, supabase_feedback_id | None).
+    """
+    cfg = get_supabase_config()
+    if not cfg["url"] or not user_id:
+        return False, "Chưa có thông tin phiên đăng nhập Supabase.", None
+
+    clean_name = (user_name or "").strip() or (user_email.split("@")[0] if user_email else "User")
+    clean_email = (user_email or "").strip().lower()
+    att_list = list(attachments or [])
+
+    headers = _public_headers(access_token) if access_token else _secret_headers()
+    headers["Prefer"] = "return=representation"
+
+    payload = {
+        "local_feedback_id": local_feedback_id,
+        "user_id": user_id,
+        "user_name": clean_name,
+        "user_email": clean_email,
+        "feedback_type": feedback_type,
+        "content": content.strip(),
+        "attachments_count": len(att_list),
+        "status": "new",
+    }
+
+    try:
+        resp = requests.post(
+            f"{cfg['url']}/rest/v1/user_feedbacks",
+            headers=headers,
+            json=payload,
+            timeout=DEFAULT_TIMEOUT,
+        )
+    except requests.RequestException as exc:
+        return False, f"Không thể kết nối Supabase để lưu feedback: {exc}", None
+
+    if resp.status_code not in (200, 201):
+        return False, _extract_error_message(resp, "Không thể lưu feedback lên Supabase"), None
+
+    rows = resp.json()
+    fb_id = rows[0]["id"] if isinstance(rows, list) and rows else None
+
+    if fb_id and att_list:
+        att_rows = [
+            {
+                "feedback_id": fb_id,
+                "filename": name,
+                "mime_type": mime,
+                "size_bytes": len(raw_bytes),
+                "image_base64": base64.b64encode(raw_bytes).decode("ascii"),
+            }
+            for name, mime, raw_bytes in att_list
+        ]
+        try:
+            att_headers = _public_headers(access_token) if access_token else _secret_headers()
+            att_headers["Prefer"] = "return=minimal"
+            requests.post(
+                f"{cfg['url']}/rest/v1/user_feedback_attachments",
+                headers=att_headers,
+                json=att_rows,
+                timeout=DEFAULT_TIMEOUT,
+            )
+        except requests.RequestException:
+            pass
+
+    return True, "Đã đồng bộ feedback lên Supabase.", fb_id
+
+
+def fetch_my_feedbacks(user_id: str, access_token: str, limit: int = 20) -> List[Dict[str, Any]]:
+    """Lấy danh sách feedback đã gửi của chính người dùng đang đăng nhập."""
+    cfg = get_supabase_config()
+    if not cfg["url"] or not user_id or not access_token:
+        return []
+    try:
+        resp = requests.get(
+            f"{cfg['url']}/rest/v1/user_feedbacks",
+            headers=_public_headers(access_token),
+            params={
+                "user_id": f"eq.{user_id}",
+                "select": "id,feedback_type,content,status,admin_reply,replied_at,email_sent,attachments_count,created_at",
+                "order": "created_at.desc",
+                "limit": limit,
+            },
+            timeout=DEFAULT_TIMEOUT,
+        )
+        if resp.status_code == 200:
+            return resp.json()
+    except requests.RequestException:
+        pass
+    return []

@@ -1,4 +1,3 @@
-# app.py
 import os
 from datetime import datetime
 from html import escape
@@ -81,6 +80,13 @@ from ui_modules.pdf_protect_ui import show_pdf_protect_ui
 from ui_modules.pdf_editor_ui import show_pdf_editor_ui
 from ui_modules.pdf_signer_ui import show_pdf_signer_ui
 
+from ui_modules.feedback_ui import show_feedback_ui
+
+from ui_modules.assistant_ui import (
+    prepare_assistant_navigation, render_global_assistant, render_document_fallback,
+)
+from logic.assistant_navigation import NAV_KEY, CURRENT_KEY
+
 from ui_utils.dark_mode import manage_dark_mode
 from ui_utils.ui_components import (
     get_runtime_system_status,
@@ -113,7 +119,14 @@ NAVIGATION_GROUPS = {
             "icon": "home",
             "desc": "Không gian làm việc chính, trạng thái hệ thống và lối tắt nhanh.",
             "route": lambda: show_home_dashboard(),
-        }
+        },
+        "Feedback": {
+            "label": "Gửi phản hồi",
+            "url_path": "feedback",
+            "icon": "message",
+            "desc": "Gửi báo lỗi, góp ý và ảnh minh họa cho SmartDoc.",
+            "route": lambda: show_feedback_ui(),
+        },
     },
     "AI DOCUMENT": {
         "AI Document Processing": {
@@ -249,6 +262,7 @@ NAVIGATION_GROUPS = {
             "route": lambda: show_pdf_unlock_ui(),
         },
     },
+
 }
 
 GROUP_DISPLAY_LABELS = {
@@ -257,7 +271,6 @@ GROUP_DISPLAY_LABELS = {
     "AI SECURITY": "Bảo mật PII",
     "DOCUMENT TOOLS": "Công cụ PDF & Văn bản",
 }
-
 
 # =========================================================
 # 5. HOME DASHBOARD (DOCUMENT STUDIO WORKSPACE)
@@ -392,7 +405,7 @@ def show_home_dashboard() -> None:
     st.markdown(
         '<div style="margin-bottom: 12px;">'
         '<h3 style="margin: 0; font-size: 18px; font-weight: 700; color: #0F172A;">Tiện ích Tài liệu & Bảo mật</h3>'
-        '<p style="margin: 3px 0 0 0; font-size: 13.5px; color: #64748B;">Truy cập nhanh các công cụ thường dùng khác trong bộ 18 tính năng.</p>'
+        '<p style="margin: 3px 0 0 0; font-size: 13.5px; color: #64748B;">Truy cập nhanh các công cụ thường dùng khác trong SmartDoc.</p>'
         '</div>',
         unsafe_allow_html=True,
     )
@@ -423,6 +436,7 @@ def show_home_dashboard() -> None:
                     st.markdown(tile_html, unsafe_allow_html=True)
                     if st.button("Mở công cụ", key=f"home_quick_{fkey}", use_container_width=True):
                         navigate_to(fkey)
+
 
 
 # =========================================================
@@ -475,12 +489,22 @@ if _active_profile and not _active_profile.get("is_active", True):
         st.rerun()
     st.stop()
 
-# Xác định chức năng đang mở từ URL endpoint hiện tại
+# URL router is the sole source of truth. The existing assistant queues
+# NAV_KEY and reruns; consume the request AFTER the authentication gate.
 current_feat = URL_PATH_TO_FEATURE.get(active_page.url_path, "System Status")
+requested_feature = st.session_state.pop(NAV_KEY, None)
+if requested_feature in FEATURE_PAGES and requested_feature != current_feat:
+    navigate_to(requested_feature)
+
+# Keep the V3 assistant's legacy compatibility state aligned with the URL.
+# No legacy selectbox/radio widgets are created anymore.
+st.session_state[CURRENT_KEY] = current_feat
 
 # =========================================================
 # 8. CUSTOM SIDEBAR — DIRECT SCANNABLE NAVIGATION + SEARCH
 # =========================================================
+prepare_assistant_navigation(NAVIGATION_GROUPS)
+
 with st.sidebar:
     brand_html = (
         '<div style="display: flex; align-items: center; gap: 11px; padding: 2px 4px 12px 4px; border-bottom: 1px solid #E2E8F0; margin-bottom: 12px;">'
@@ -552,6 +576,12 @@ with st.sidebar:
                             navigate_to(fname)
 
     st.markdown("<div style='height: 10px;'></div>", unsafe_allow_html=True)
+
+    # Direct feedback shortcut, available in every navigation group.
+    if st.button("💬  Gửi phản hồi", key="sd_feedback_nav", type="primary" if current_feat == "Feedback" else "secondary", use_container_width=True):
+        navigate_to("Feedback")
+
+    # Compact Collapsible System Status Section
     render_sidebar_system_status()
     st.markdown("<div style='height: 8px;'></div>", unsafe_allow_html=True)
     render_sidebar_user_card()
@@ -564,4 +594,11 @@ with st.sidebar:
 # =========================================================
 # 9. RUN ACTIVE PAGE ENDPOINT
 # =========================================================
+# Mount once at app level (document page keeps its existing V1 action hook).
+render_global_assistant(current_feat)
+
+# Streamlit executes the registered page and its usage tracking wrapper.
 active_page.run()
+
+# Guidance-only fallback when the document UI has no Assistant V1 hook.
+render_document_fallback()

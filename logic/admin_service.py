@@ -233,3 +233,112 @@ def delete_user_account(user_id: str) -> Tuple[bool, str]:
         return False, f"Không thể xóa tài khoản (HTTP {resp.status_code})."
     except requests.RequestException as exc:
         return False, f"Lỗi kết nối Supabase: {exc}"
+
+
+# =========================================================
+# FEEDBACK MANAGEMENT (SUPABASE user_feedbacks)
+# =========================================================
+
+def fetch_all_feedbacks(limit: int = 300) -> List[Dict[str, Any]]:
+    """Lấy toàn bộ danh sách feedback của người dùng từ public.user_feedbacks."""
+    cfg = get_supabase_config()
+    if not cfg["url"] or not cfg["secret_key"]:
+        return []
+    try:
+        resp = requests.get(
+            f"{cfg['url']}/rest/v1/user_feedbacks",
+            headers=_admin_headers(),
+            params={"select": "*", "order": "created_at.desc", "limit": limit},
+            timeout=DEFAULT_TIMEOUT,
+        )
+        if resp.status_code == 200:
+            return resp.json()
+    except requests.RequestException:
+        pass
+    return []
+
+
+def fetch_feedback_attachments(feedback_id: str) -> List[Dict[str, Any]]:
+    """Lấy danh sách ảnh đính kèm (nếu có) của một feedback."""
+    cfg = get_supabase_config()
+    if not cfg["url"] or not cfg["secret_key"] or not feedback_id:
+        return []
+    try:
+        resp = requests.get(
+            f"{cfg['url']}/rest/v1/user_feedback_attachments",
+            headers=_admin_headers(),
+            params={
+                "feedback_id": f"eq.{feedback_id}",
+                "select": "id,filename,mime_type,size_bytes,image_base64,created_at",
+                "order": "id.asc",
+            },
+            timeout=DEFAULT_TIMEOUT,
+        )
+        if resp.status_code == 200:
+            return resp.json()
+    except requests.RequestException:
+        pass
+    return []
+
+
+def update_feedback_status_and_reply(
+    feedback_id: str,
+    status: str,
+    admin_reply: Optional[str] = None,
+    replied_by: Optional[str] = None,
+    replied_by_email: Optional[str] = None,
+    email_sent: Optional[bool] = None,
+    email_error: Optional[str] = None,
+) -> Tuple[bool, str]:
+    """Cập nhật trạng thái, nội dung phản hồi của Admin và kết quả gửi email trên Supabase."""
+    if status not in ("new", "in_progress", "replied", "resolved"):
+        return False, "Trạng thái feedback không hợp lệ."
+
+    cfg = get_supabase_config()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    payload: Dict[str, Any] = {
+        "status": status,
+        "updated_at": now_iso,
+    }
+    if admin_reply is not None:
+        payload["admin_reply"] = admin_reply.strip()
+        payload["replied_at"] = now_iso
+    if replied_by:
+        payload["replied_by"] = replied_by
+    if replied_by_email:
+        payload["replied_by_email"] = replied_by_email
+    if email_sent is not None:
+        payload["email_sent"] = bool(email_sent)
+    if email_error is not None:
+        payload["email_error"] = email_error
+
+    try:
+        resp = requests.patch(
+            f"{cfg['url']}/rest/v1/user_feedbacks",
+            headers=_admin_headers({"Prefer": "return=minimal"}),
+            params={"id": f"eq.{feedback_id}"},
+            json=payload,
+            timeout=DEFAULT_TIMEOUT,
+        )
+        if resp.status_code in (200, 204):
+            return True, "Đã cập nhật phản hồi trên Supabase."
+        return False, f"Cập nhật thất bại (HTTP {resp.status_code}): {resp.text[:200]}"
+    except requests.RequestException as exc:
+        return False, f"Lỗi kết nối Supabase: {exc}"
+
+
+def delete_feedback_record(feedback_id: str) -> Tuple[bool, str]:
+    """Xóa một bản ghi feedback (cascade xóa ảnh đính kèm)."""
+    cfg = get_supabase_config()
+    try:
+        resp = requests.delete(
+            f"{cfg['url']}/rest/v1/user_feedbacks",
+            headers=_admin_headers(),
+            params={"id": f"eq.{feedback_id}"},
+            timeout=DEFAULT_TIMEOUT,
+        )
+        if resp.status_code in (200, 204):
+            return True, "Đã xóa feedback khỏi Supabase."
+        return False, f"Không thể xóa feedback (HTTP {resp.status_code})."
+    except requests.RequestException as exc:
+        return False, f"Lỗi kết nối Supabase: {exc}"

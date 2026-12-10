@@ -4,6 +4,7 @@ Giao diện Admin Dashboard tách biệt hoàn toàn cho SmartDoc AI.
 Không phụ thuộc vào bất kỳ module xử lý tài liệu / OCR / AI nào.
 """
 
+import base64
 from datetime import datetime, timedelta, timezone
 from html import escape
 from typing import Any, Dict, List
@@ -14,12 +15,22 @@ import streamlit as st
 
 from logic.admin_service import (
     create_user_account_as_admin,
+    delete_feedback_record,
     delete_user_account,
+    fetch_all_feedbacks,
     fetch_all_user_feature_counts,
     fetch_all_user_profiles,
+    fetch_feedback_attachments,
     fetch_recent_usage_logs,
+    update_feedback_status_and_reply,
     update_user_active_status,
     update_user_role,
+)
+from logic.email_service import (
+    get_smtp_config,
+    is_email_configured,
+    save_smtp_config_to_env,
+    send_feedback_reply_email,
 )
 from ui_utils.ui_components import render_empty_state, render_page_header
 
@@ -467,6 +478,308 @@ def show_activity_logs(logs: List[Dict[str, Any]]) -> None:
     )
 
     st.dataframe(filtered, use_container_width=True, hide_index=True, height=480)
+
+
+def show_feedback_management(
+    feedbacks: List[Dict[str, Any]],
+    current_admin_id: str,
+    current_admin_email: str,
+) -> None:
+    smtp_overrides = st.session_state.get("_admin_smtp_overrides")
+    smtp_ready = is_email_configured(smtp_overrides)
+    smtp_cfg = get_smtp_config(smtp_overrides)
+
+    render_page_header(
+        title="Quản lý & Phản hồi Feedback",
+        description="Xem góp ý, báo lỗi từ người dùng (tên, email, user ID, ảnh đính kèm) và gửi email phản hồi trực tiếp về hộp thư của họ.",
+        breadcrumb="ADMIN CONSOLE / FEEDBACK",
+        badges=[
+            {"text": f"{len(feedbacks)} Feedback", "type": "indigo"},
+            {
+                "text": f"SMTP Ready ({smtp_cfg['from_email']})" if smtp_ready else "Chưa cấu hình SMTP",
+                "type": "success" if smtp_ready else "warning",
+            },
+        ],
+        icon="message",
+    )
+
+    total_fb = len(feedbacks)
+    new_fb = sum(1 for f in feedbacks if f.get("status") == "new")
+    replied_fb = sum(1 for f in feedbacks if f.get("status") in ("replied", "resolved"))
+    emailed_fb = sum(1 for f in feedbacks if f.get("email_sent"))
+
+    k1, k2, k3, k4 = st.columns(4)
+    with k1:
+        _render_kpi_card("Tổng Feedback", f"{total_fb:,}", "Đồng bộ từ Supabase", "badge-soft-indigo")
+    with k2:
+        _render_kpi_card("Chờ xử lý", f"{new_fb:,}", "Trạng thái mới", "badge-soft-warning" if new_fb else "badge-soft-success")
+    with k3:
+        _render_kpi_card("Đã phản hồi", f"{replied_fb:,}", "Replied / Resolved", "badge-soft-success")
+    with k4:
+        _render_kpi_card("Đã gửi Email", f"{emailed_fb:,}", "Gửi thẳng tới user", "badge-soft-info")
+
+    st.markdown("<div style='height: 0.75rem;'></div>", unsafe_allow_html=True)
+
+    # Cấu hình SMTP gửi mail trực tiếp
+    with st.expander("⚙️ Cấu hình Email gửi phản hồi (Gmail / SMTP)", expanded=not smtp_ready):
+        st.caption(
+            "Để gửi phản hồi thẳng về Gmail/Email người dùng, nhập thông tin SMTP bên dưới. "
+            "Nếu dùng **Gmail**, hãy bật **Xác minh 2 bước (2FA)** trên tài khoản Google và tạo **Mật khẩu ứng dụng (App Password 16 ký tự)**."
+        )
+        with st.form("admin_smtp_config_form"):
+            sc1, sc2 = st.columns([1.4, 0.6])
+            with sc1:
+                in_host = st.text_input("SMTP Host", value=smtp_cfg["host"] or "smtp.gmail.com")
+            with sc2:
+                in_port = st.text_input("SMTP Port", value=smtp_cfg["port"] or "587")
+
+            sc3, sc4 = st.columns(2)
+            with sc3:
+                in_user = st.text_input("Email gửi (SMTP User)", value=smtp_cfg["user"], placeholder="support@gmail.com")
+            with sc4:
+                in_pw = st.text_input("Mật khẩu ứng dụng (App Password)", value=smtp_cfg["password"], type="password", placeholder="xxxx xxxx xxxx xxxx")
+
+            in_name = st.text_input("Tên người gửi hiển thị", value=smtp_cfg["from_name"] or "SmartDoc AI Support")
+            b1, b2 = st.columns(2)
+            with b1:
+                save_env_btn = st.form_submit_button("💾 Lưu cấu hình vào .env", type="primary", use_container_width=True)
+            with b2:
+                use_session_btn = st.form_submit_button("Áp dụng cho phiên hiện tại", use_container_width=True)
+
+        if save_env_btn or use_session_btn:
+            if not in_user.strip() or not in_pw.strip():
+                st.warning("Vui lòng nhập đầy đủ Email gửi và App Password.")
+            else:
+                st.session_state["_admin_smtp_overrides"] = {
+                    "host": in_host.strip() or "smtp.gmail.com",
+                    "port": in_port.strip() or "587",
+                    "user": in_user.strip(),
+                    "password": in_pw.strip(),
+                    "from_email": in_user.strip(),
+                    "from_name": in_name.strip() or "SmartDoc AI Support",
+                }
+                if save_env_btn:
+                    ok, msg = save_smtp_config_to_env(in_host, in_port, in_user, in_pw, in_name)
+                    if ok:
+                        st.success(msg)
+                        st.rerun()
+                    else:
+                        st.error(msg)
+                else:
+                    st.success("Đã áp dụng cấu hình SMTP cho phiên Admin hiện tại.")
+                    st.rerun()
+
+    if not feedbacks:
+        render_empty_state(
+            icon="message",
+            title="Chưa có feedback nào từ người dùng",
+            description="Khi người dùng gửi phản hồi ở trang Feedback bên ứng dụng chính, dữ liệu sẽ tự động xuất hiện tại đây.",
+        )
+        return
+
+    # Bộ lọc danh sách feedback
+    f1, f2, f3 = st.columns([1.4, 1, 1])
+    with f1:
+        q = st.text_input("Tìm kiếm (Tên, Email, Nội dung, User ID)", placeholder="Nhập từ khóa...", key="fb_filter_q").strip().lower()
+    with f2:
+        st_filter = st.selectbox("Trạng thái", ["Tất cả", "new", "in_progress", "replied", "resolved"], key="fb_filter_status")
+    with f3:
+        type_filter = st.selectbox("Loại feedback", ["Tất cả", "Báo lỗi", "Góp ý", "Khác"], key="fb_filter_type")
+
+    filtered_fbs = []
+    for fb in feedbacks:
+        if st_filter != "Tất cả" and fb.get("status") != st_filter:
+            continue
+        if type_filter != "Tất cả" and fb.get("feedback_type") != type_filter:
+            continue
+        if q:
+            haystack = " ".join([
+                str(fb.get("user_name") or ""),
+                str(fb.get("user_email") or ""),
+                str(fb.get("user_id") or ""),
+                str(fb.get("content") or ""),
+                str(fb.get("id") or ""),
+            ]).lower()
+            if q not in haystack:
+                continue
+        filtered_fbs.append(fb)
+
+    if not filtered_fbs:
+        render_empty_state(icon="message", title="Không có feedback phù hợp bộ lọc", description="Thử thay đổi từ khóa hoặc bộ lọc trạng thái.")
+        return
+
+    status_vn = {
+        "new": "Chờ xử lý",
+        "in_progress": "Đang xem xét",
+        "replied": "Đã phản hồi",
+        "resolved": "Đã giải quyết",
+    }
+
+    df_fb = pd.DataFrame(
+        [
+            {
+                "ID": str(fb.get("id", ""))[:8],
+                "Tên người dùng": fb.get("user_name") or "—",
+                "Email": fb.get("user_email") or "—",
+                "User ID": str(fb.get("user_id") or "—"),
+                "Loại": fb.get("feedback_type") or "—",
+                "Nội dung": (fb.get("content") or "")[:90] + ("..." if len(fb.get("content") or "") > 90 else ""),
+                "Ảnh": int(fb.get("attachments_count") or 0),
+                "Trạng thái": status_vn.get(fb.get("status", "new"), fb.get("status", "")),
+                "Đã gửi mail": "✓ Đã gửi" if fb.get("email_sent") else "Chưa",
+                "Thời gian": _fmt_dt(fb.get("created_at")),
+            }
+            for fb in filtered_fbs
+        ]
+    )
+
+    with st.container(border=True):
+        hl, hr = st.columns([3, 1])
+        with hl:
+            st.markdown(f"#### 📋 Danh sách Feedback ({len(filtered_fbs)})")
+        with hr:
+            csv_bytes = df_fb.to_csv(index=False).encode("utf-8-sig")
+            st.download_button(
+                "⬇ Xuất CSV",
+                data=csv_bytes,
+                file_name=f"smartdoc_feedbacks_{datetime.now().strftime('%Y%m%d_%H%M')}.csv",
+                mime="text/csv",
+                use_container_width=True,
+            )
+        st.dataframe(df_fb, use_container_width=True, hide_index=True)
+
+    # Chi tiết & Phản hồi qua Email
+    st.markdown("<div style='height: 0.75rem;'></div>", unsafe_allow_html=True)
+    options = {
+        f"[{status_vn.get(fb.get('status', 'new'), 'Mới')}] {fb.get('user_name') or 'User'} ({fb.get('user_email')}) — {fb.get('feedback_type')} · {_fmt_dt(fb.get('created_at'))} · #{str(fb.get('id', ''))[:8]}": fb
+        for fb in filtered_fbs
+    }
+    selected_label = st.selectbox("Chọn một feedback để xem chi tiết & phản hồi về email:", list(options.keys()), key="fb_selected_item")
+    sel = options[selected_label]
+    fb_id = str(sel["id"])
+
+    col_detail, col_reply = st.columns([1.05, 1], gap="large")
+
+    with col_detail:
+        with st.container(border=True):
+            st.markdown("#### 📩 Chi tiết Feedback")
+            st.markdown(
+                f"""
+                <div style="background:#F8FAFC; border:1px solid #E2E8F0; border-radius:10px; padding:12px 14px; margin-bottom:12px; font-size:13px;">
+                    <div><strong>Người gửi:</strong> {escape(sel.get('user_name') or '—')}</div>
+                    <div><strong>Email:</strong> {escape(sel.get('user_email') or '—')}</div>
+                    <div><strong>User ID:</strong> <code>{escape(str(sel.get('user_id') or '—'))}</code></div>
+                    <div><strong>Feedback ID:</strong> <code>{escape(fb_id)}</code></div>
+                    <div><strong>Loại:</strong> {escape(sel.get('feedback_type') or '—')} &nbsp;·&nbsp; <strong>Thời gian:</strong> {_fmt_dt(sel.get('created_at'))}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            st.markdown("**Nội dung phản ánh:**")
+            st.info(sel.get("content") or "")
+
+            if int(sel.get("attachments_count") or 0) > 0:
+                atts = fetch_feedback_attachments(fb_id)
+                if atts:
+                    st.markdown(f"**Ảnh đính kèm ({len(atts)}):**")
+                    img_cols = st.columns(min(len(atts), 2))
+                    for idx, att in enumerate(atts):
+                        try:
+                            raw = base64.b64decode(att["image_base64"])
+                            img_cols[idx % len(img_cols)].image(raw, caption=att.get("filename", "image"), use_container_width=True)
+                        except Exception:
+                            img_cols[idx % len(img_cols)].warning(f"Không giải mã được ảnh {att.get('filename', '')}")
+
+            if sel.get("admin_reply"):
+                st.markdown("**Phản hồi gần nhất của Admin:**")
+                email_tag = "✅ Đã gửi email" if sel.get("email_sent") else "⚠️ Chưa gửi được email"
+                st.success(f"({email_tag} · {_fmt_dt(sel.get('replied_at'))})\n\n{sel.get('admin_reply')}")
+                if sel.get("email_error"):
+                    st.caption(f"Lỗi email trước đó: {sel.get('email_error')}")
+
+    with col_reply:
+        with st.container(border=True):
+            st.markdown("#### ✉️ Phản hồi về Email người dùng")
+            target_email = sel.get("user_email") or ""
+            target_name = sel.get("user_name") or ""
+            st.caption(f"Người nhận: **{target_name}** (`{target_email}`)")
+
+            with st.form(f"reply_feedback_form_{fb_id}"):
+                default_subject = f"[SmartDoc AI] Phản hồi {str(sel.get('feedback_type', 'góp ý')).lower()} #{fb_id[:8]}"
+                mail_subject = st.text_input("Tiêu đề email", value=default_subject)
+                reply_text = st.text_area(
+                    "Nội dung phản hồi gửi tới người dùng",
+                    value=sel.get("admin_reply") or "",
+                    placeholder="Xin chào, cảm ơn bạn đã phản hồi. Đội ngũ SmartDoc AI đã kiểm tra và...",
+                    height=180,
+                )
+                next_status = st.selectbox(
+                    "Cập nhật trạng thái sau khi phản hồi",
+                    ["replied", "resolved", "in_progress"],
+                    index=0,
+                    format_func=lambda s: status_vn.get(s, s),
+                )
+                send_email_flag = st.checkbox("Gửi email trực tiếp về hộp thư người dùng", value=True)
+                submit_reply = st.form_submit_button("Gửi phản hồi & Lưu", type="primary", use_container_width=True)
+
+            if submit_reply:
+                if not reply_text.strip():
+                    st.warning("Vui lòng nhập nội dung phản hồi.")
+                else:
+                    email_ok = False
+                    email_msg = ""
+                    email_err = ""
+                    if send_email_flag:
+                        with st.spinner(f"Đang gửi email tới {target_email}..."):
+                            email_ok, email_msg = send_feedback_reply_email(
+                                to_email=target_email,
+                                user_name=target_name,
+                                feedback_type=sel.get("feedback_type") or "Góp ý",
+                                original_content=sel.get("content") or "",
+                                reply_content=reply_text,
+                                feedback_id=fb_id,
+                                admin_email=current_admin_email,
+                                subject=mail_subject,
+                                overrides=smtp_overrides,
+                            )
+                        if not email_ok:
+                            email_err = email_msg
+
+                    db_ok, db_msg = update_feedback_status_and_reply(
+                        feedback_id=fb_id,
+                        status=next_status,
+                        admin_reply=reply_text,
+                        replied_by=current_admin_id or None,
+                        replied_by_email=current_admin_email or None,
+                        email_sent=email_ok if send_email_flag else bool(sel.get("email_sent")),
+                        email_error=email_err if send_email_flag else "",
+                    )
+
+                    if send_email_flag and email_ok and db_ok:
+                        st.success(f"{email_msg} Đã lưu trạng thái trên Supabase.")
+                        st.rerun()
+                    elif send_email_flag and not email_ok:
+                        st.error(f"Gửi email thất bại: {email_msg}")
+                        if db_ok:
+                            st.info("Nội dung phản hồi vẫn đã được lưu trên Supabase để bạn thử gửi lại email sau.")
+                    elif db_ok:
+                        st.success(db_msg)
+                        st.rerun()
+                    else:
+                        st.error(db_msg)
+
+            st.divider()
+            c_del1, c_del2 = st.columns([1.4, 1])
+            with c_del1:
+                confirm_fb_del = st.checkbox("Xác nhận xóa feedback này", key=f"confirm_del_fb_{fb_id}")
+            with c_del2:
+                if st.button("🗑️ Xóa Feedback", key=f"btn_del_fb_{fb_id}", disabled=not confirm_fb_del, use_container_width=True):
+                    ok_del, msg_del = delete_feedback_record(fb_id)
+                    if ok_del:
+                        st.success(msg_del)
+                        st.rerun()
+                    else:
+                        st.error(msg_del)
 
 
 def load_admin_data():
