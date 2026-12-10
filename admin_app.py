@@ -24,6 +24,7 @@ load_dotenv()
 
 from logic.admin_service import (
     create_user_account_as_admin,
+    fetch_all_feedbacks,
     has_any_admin,
     is_admin_service_ready,
 )
@@ -35,6 +36,7 @@ from ui_modules.admin_dashboard_ui import (
     show_activity_logs,
     show_admin_overview,
     show_feature_usage_matrix,
+    show_feedback_management,
 )
 from ui_modules.auth_ui import (
     is_authenticated,
@@ -118,20 +120,34 @@ def page_admin_logs() -> None:
     show_activity_logs(logs)
 
 
+def page_admin_feedbacks() -> None:
+    user = st.session_state.get("auth_user") or {}
+    profile = st.session_state.get("auth_profile") or {}
+    with st.spinner("Đang tải danh sách feedback từ Supabase..."):
+        feedbacks = fetch_all_feedbacks(limit=300)
+    show_feedback_management(
+        feedbacks=feedbacks,
+        current_admin_id=user.get("id", ""),
+        current_admin_email=profile.get("email") or user.get("email") or "",
+    )
+
+
 # Đăng ký toàn bộ endpoint Admin trước cổng Auth để deep-link không bị 404
 p_overview = st.Page(page_admin_overview, title="Tổng quan – SmartDoc Admin", url_path="overview", default=True)
 p_matrix = st.Page(page_admin_usage_matrix, title="Thống kê Tài khoản – SmartDoc Admin", url_path="usage-matrix")
 p_accounts = st.Page(page_admin_accounts, title="Quản lý Tài khoản – SmartDoc Admin", url_path="accounts")
+p_feedbacks = st.Page(page_admin_feedbacks, title="Phản hồi Feedback – SmartDoc Admin", url_path="feedbacks")
 p_logs = st.Page(page_admin_logs, title="Nhật ký Hoạt động – SmartDoc Admin", url_path="logs")
 
 ADMIN_NAV_ITEMS = [
     {"key": "overview", "label": "Tổng quan hệ thống", "url_path": "", "page": p_overview},
     {"key": "usage-matrix", "label": "Thống kê theo Tài khoản", "url_path": "usage-matrix", "page": p_matrix},
     {"key": "accounts", "label": "Quản lý Tài khoản", "url_path": "accounts", "page": p_accounts},
+    {"key": "feedbacks", "label": "Phản hồi Feedback", "url_path": "feedbacks", "page": p_feedbacks},
     {"key": "logs", "label": "Nhật ký Hoạt động", "url_path": "logs", "page": p_logs},
 ]
 
-active_admin_page = st.navigation([p_overview, p_matrix, p_accounts, p_logs], position="hidden")
+active_admin_page = st.navigation([p_overview, p_matrix, p_accounts, p_feedbacks, p_logs], position="hidden")
 
 # =========================================================
 # AUTH & ROLE GUARD
