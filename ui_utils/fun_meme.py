@@ -1,41 +1,125 @@
-# ui_utils/fun_meme.py
-import os
-import random
-from PIL import Image
-import streamlit as st # Import Streamlit for st.image
 
-MEME_FOLDER = "memes" # Đảm bảo thư mục này tồn tại ở root dự án
+# ui_utils/fun_meme.py
+
+import streamlit as st
+
+
+# ==================================================
+# PROFESSIONAL PROCESSING FEEDBACK
+# SmartDoc - Enterprise Document Processing
+# ==================================================
+
+STATUS_TITLES = {
+    "success": "Xử lý thành công",
+    "warning": "Cần xác minh",
+    "error": "Xử lý thất bại",
+    "info": "Thông tin hệ thống",
+}
+
+STATUS_MESSAGES = {
+    "success": "Quá trình xử lý đã hoàn tất.",
+    "warning": "Vui lòng kiểm tra lại kết quả trước khi tiếp tục.",
+    "error": "Không thể hoàn tất quá trình xử lý. Vui lòng thử lại.",
+    "info": "Thông tin về quá trình xử lý tài liệu.",
+}
+
+
+def render_processing_feedback(
+    title=None,
+    message=None,
+    status="success",
+    metrics=None
+):
+    """
+    Hiển thị thông báo xử lý chuyên nghiệp.
+
+    status: success, warning, error, info
+    metrics: Dictionary chứa các chỉ số xử lý.
+    """
+
+    renderers = {
+        "success": st.success,
+        "warning": st.warning,
+        "error": st.error,
+        "info": st.info,
+    }
+
+    if status not in renderers:
+        raise ValueError("Trạng thái xử lý không hợp lệ.")
+
+    title = title or STATUS_TITLES[status]
+    message = message or STATUS_MESSAGES[status]
+
+    renderers[status](f"**{title}**\n\n{message}")
+
+    if metrics:
+        with st.container(border=True):
+            st.markdown("**Thông tin xử lý**")
+
+            items = list(metrics.items())
+
+            for start in range(0, len(items), 3):
+                group = items[start:start + 3]
+                columns = st.columns(len(group))
+
+                for col, (label, value) in zip(columns, group):
+                    col.metric(
+                        label=str(label),
+                        value=str(value)
+                    )
+
+
+def render_success(title=None, message=None, metrics=None):
+    render_processing_feedback(
+        title=title,
+        message=message,
+        status="success",
+        metrics=metrics
+    )
+
+
+def render_warning(title=None, message=None, metrics=None):
+    render_processing_feedback(
+        title=title,
+        message=message,
+        status="warning",
+        metrics=metrics
+    )
+
+
+def render_error(title=None, message=None):
+    render_processing_feedback(
+        title=title,
+        message=message,
+        status="error"
+    )
+
+
+def render_info(title=None, message=None):
+    render_processing_feedback(
+        title=title,
+        message=message,
+        status="info"
+    )
+
+
+# ==================================================
+# BACKWARD COMPATIBILITY
+# Giữ tương thích với các module cũ
+# ==================================================
 
 def get_random_meme_path():
-    if not os.path.exists(MEME_FOLDER) or not os.path.isdir(MEME_FOLDER):
-        return None
-    try:
-        meme_files = [f for f in os.listdir(MEME_FOLDER) if f.lower().endswith(('.png', '.jpg', '.jpeg', '.gif'))]
-        if not meme_files:
-            return None
-        return os.path.join(MEME_FOLDER, random.choice(meme_files))
-    except FileNotFoundError:
-        return None
+    return None
 
 
 def get_meme_message():
-    messages = [
-        "Xong rồi nhaaa! Giờ nghỉ giải lao tí đi! 😎",
-        "Tài liệu đã được xử lý xong, chill tí nào! 🍹",
-        "Hoàn thành xuất sắc! Bạn xứng đáng một cái bánh 🥳",
-        "Done! Tạm nghỉ ngơi, rồi quay lại thôi! 🚀",
-        "Bản báo cáo đã sẵn sàng, giờ bật nhạc lên và thư giãn thôi! 🎧"
-    ]
-    return random.choice(messages)
+    return STATUS_MESSAGES["success"]
+
 
 def display_random_meme(width=350):
-    st.success(get_meme_message())
-    meme_path = get_random_meme_path()
-    if meme_path:
-        try:
-            meme_img = Image.open(meme_path)
-            st.image(meme_img, caption="Một chút thư giãn!", width=width)
-        except Exception as e:
-            st.warning(f"Không thể tải meme: {e}")
-    else:
-        st.info("Không tìm thấy meme nào trong thư mục 'memes'.")
+    """
+    Hàm tương thích với source code cũ.
+    Không còn hiển thị ảnh meme.
+    Tham số width được giữ lại để tránh lỗi lời gọi cũ.
+    """
+    render_success()

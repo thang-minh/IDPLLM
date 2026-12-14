@@ -28,6 +28,16 @@ GUIDES = {
     "Document Converter": ("convert", "Chọn tài liệu nguồn và định dạng đích được UI hỗ trợ, sau đó chuyển đổi.", ["chuyen doi tai lieu", "chuyen doi", "convert"]),
     "Document Comparison": ("compare", "Tải hai ảnh tài liệu và chạy so sánh, kiểm tra các khác biệt được phát hiện.", ["so sanh tai lieu", "so sanh anh"]),
     "Document Storage": ("version", "Mở chức năng quản lý phiên bản để lưu, xem hoặc phân tích các phiên bản theo UI.", ["quan ly phien ban", "phien ban"]),
+    "Batch Processing": (
+    "batch",
+    "Mở Xử lý tài liệu hàng loạt, tải nhiều file, "
+    "chạy OCR và PhoBERT, xác minh nhãn rồi xuất Excel.",
+    [
+        "batch processing",
+        "xu ly hang loat",
+        "xu ly tai lieu hang loat",
+    ],
+),
 }
 
 
@@ -84,6 +94,11 @@ FAQ_ENTRIES = (
     ("Xem lịch sử phiên bản ở đâu?", "Document Storage", None),
     ("Xem trạng thái hệ thống ở đâu?", "System Status", None),
     ("Phân tích sâu có cần API không?", MAIN_FEATURE, "PhoBERT chạy local, không cần API. Phân tích sâu bằng LLM cần API đã cấu hình và chỉ chạy khi bạn yêu cầu. Xác minh nhãn nếu hệ thống yêu cầu trước khi phân tích."),
+    (
+    "Xử lý nhiều tài liệu cùng lúc như thế nào?",
+    "Batch Processing",
+    None,
+),
 )
 
 
