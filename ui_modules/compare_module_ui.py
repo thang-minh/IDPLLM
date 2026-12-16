@@ -115,7 +115,10 @@ def show_compare_module_ui():
                 </div>
                 """, unsafe_allow_html=True)
 
-                st.components.v1.html(st.session_state.cm_comparison_html, scrolling=True, height=550)
+                if hasattr(st, "iframe"):
+                    st.iframe(st.session_state.cm_comparison_html, height=550)
+                else:
+                    st.html(st.session_state.cm_comparison_html)
 
                 st.download_button(
                     "📥 Tải xuống Báo cáo So sánh (.HTML)",

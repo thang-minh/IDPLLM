@@ -25,3 +25,8 @@ venv/
 # OS
 .DS_Store
 Thumbs.db
+
+# Encrypted runtime session store & local DBs
+.smartdoc_sessions/
+*.enc
+data/*.db

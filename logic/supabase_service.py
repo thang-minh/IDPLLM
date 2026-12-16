@@ -19,6 +19,8 @@ from urllib.parse import urlencode
 import requests
 from dotenv import load_dotenv
 
+from logic.security_service import mask_sensitive_text
+
 load_dotenv()
 
 DEFAULT_TIMEOUT = 15
@@ -78,7 +80,7 @@ def _extract_error_message(resp: requests.Response, default_msg: str) -> str:
                 or data.get("error")
             )
             if msg:
-                return _translate_auth_error(str(msg))
+                return _translate_auth_error(mask_sensitive_text(str(msg)))
     except Exception:
         pass
     return f"{default_msg} (HTTP {resp.status_code})"
@@ -409,6 +411,53 @@ def sign_out(access_token: Optional[str]) -> None:
         pass
 
 
+def request_password_reset(email: str, redirect_to: Optional[str] = None) -> Tuple[bool, str]:
+    """Gửi email khôi phục mật khẩu qua Supabase Auth (`/auth/v1/recover`)."""
+    clean_email = (email or "").strip().lower()
+    if not clean_email or "@" not in clean_email:
+        return False, "Vui lòng nhập địa chỉ email hợp lệ."
+    if not is_supabase_configured():
+        return False, "Chưa cấu hình kết nối Supabase."
+    cfg = get_supabase_config()
+    params: Dict[str, str] = {}
+    if redirect_to:
+        params["redirect_to"] = redirect_to
+    try:
+        resp = requests.post(
+            f"{cfg['url']}/auth/v1/recover",
+            headers=_public_headers(),
+            params=params or None,
+            json={"email": clean_email},
+            timeout=DEFAULT_TIMEOUT,
+        )
+        if resp.status_code in (200, 204):
+            return True, f"Nếu email `{clean_email}` tồn tại trong hệ thống, liên kết đặt lại mật khẩu đã được gửi."
+        return False, _extract_error_message(resp, "Không thể gửi yêu cầu khôi phục mật khẩu.")
+    except requests.RequestException as exc:
+        return False, f"Lỗi kết nối Supabase: {mask_sensitive_text(exc)}"
+
+
+def update_user_password(access_token: str, new_password: str) -> Tuple[bool, str]:
+    """Cập nhật mật khẩu mới cho phiên đã xác thực hoặc từ liên kết khôi phục."""
+    if not access_token:
+        return False, "Phiên xác thực không hợp lệ."
+    if not new_password or len(new_password) < 6:
+        return False, "Mật khẩu mới phải có ít nhất 6 ký tự."
+    cfg = get_supabase_config()
+    try:
+        resp = requests.put(
+            f"{cfg['url']}/auth/v1/user",
+            headers=_public_headers(access_token),
+            json={"password": new_password},
+            timeout=DEFAULT_TIMEOUT,
+        )
+        if resp.status_code == 200:
+            return True, "Đã cập nhật mật khẩu thành công."
+        return False, _extract_error_message(resp, "Cập nhật mật khẩu thất bại.")
+    except requests.RequestException as exc:
+        return False, f"Lỗi kết nối Supabase: {mask_sensitive_text(exc)}"
+
+
 # =========================================================
 # 2. USER PROFILE SYNC & FETCH
 # =========================================================
@@ -497,6 +546,8 @@ def insert_feature_usage_log(
         "status": status if status in ("success", "error") else "success",
         "metadata": metadata or {},
     }
+    if metadata and metadata.get("company_id"):
+        payload["company_id"] = metadata["company_id"]
 
     headers = _public_headers(access_token) if access_token else _secret_headers()
     headers["Prefer"] = "return=minimal"

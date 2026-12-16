@@ -14,14 +14,28 @@ import pandas as pd
 import streamlit as st
 
 from logic.admin_service import (
+    approve_or_reject_company_platform,
+    assign_or_update_member_platform,
+    create_company_platform,
     create_user_account_as_admin,
     delete_feedback_record,
     delete_user_account,
+    fetch_all_companies_platform,
+    fetch_all_company_members_platform,
     fetch_all_feedbacks,
     fetch_all_user_feature_counts,
     fetch_all_user_profiles,
+    fetch_company_departments_platform,
+    fetch_company_roles_platform,
     fetch_feedback_attachments,
+    fetch_platform_audit_logs,
     fetch_recent_usage_logs,
+    fetch_user_activity_history_platform,
+    remove_member_platform,
+    review_company_cancellation_platform,
+    set_company_enterprise_access_platform,
+    toggle_company_status_platform,
+    update_company_platform,
     update_feedback_status_and_reply,
     update_user_active_status,
     update_user_role,
@@ -361,7 +375,7 @@ def show_account_management(profiles: List[Dict[str, Any]], current_admin_id: st
                         key="manage_acc_role",
                     )
                     if st.button("Lưu vai trò", type="primary", disabled=is_self, use_container_width=True):
-                        ok, msg = update_user_role(target["id"], new_role)
+                        ok, msg = update_user_role(target["id"], new_role, actor_id=current_admin_id)
                         if ok:
                             st.success(msg)
                             st.rerun()
@@ -373,7 +387,7 @@ def show_account_management(profiles: List[Dict[str, Any]], current_admin_id: st
                     st.write(f"Trạng thái hiện tại: **{'Hoạt động' if currently_active else 'Đã khóa'}**")
                     btn_label = "🔒 Khóa tài khoản" if currently_active else "🔓 Mở khóa tài khoản"
                     if st.button(btn_label, disabled=is_self, use_container_width=True):
-                        ok, msg = update_user_active_status(target["id"], not currently_active)
+                        ok, msg = update_user_active_status(target["id"], not currently_active, actor_id=current_admin_id)
                         if ok:
                             st.success(msg)
                             st.rerun()
@@ -384,7 +398,7 @@ def show_account_management(profiles: List[Dict[str, Any]], current_admin_id: st
                     st.write("Xóa vĩnh viễn tài khoản & log")
                     confirm_del = st.checkbox("Xác nhận xóa tài khoản này", key="confirm_delete_acc", disabled=is_self)
                     if st.button("🗑️ Xóa tài khoản", disabled=(is_self or not confirm_del), use_container_width=True):
-                        ok, msg = delete_user_account(target["id"])
+                        ok, msg = delete_user_account(target["id"], actor_id=current_admin_id)
                         if ok:
                             st.success(msg)
                             st.rerun()
@@ -410,7 +424,7 @@ def show_account_management(profiles: List[Dict[str, Any]], current_admin_id: st
                     st.warning("Vui lòng nhập email hợp lệ và mật khẩu từ 6 ký tự trở lên.")
                 else:
                     with st.spinner("Đang tạo tài khoản trên Supabase..."):
-                        ok, msg = create_user_account_as_admin(c_email, c_pw, c_name, c_role)
+                        ok, msg = create_user_account_as_admin(c_email, c_pw, c_name, c_role, actor_id=current_admin_id)
                     if ok:
                         st.success(msg)
                         st.rerun()
@@ -782,6 +796,675 @@ def show_feedback_management(
                         st.error(msg_del)
 
 
+_COMPANY_STATUS_LABELS = {
+    "pending": "Chờ xác nhận",
+    "active": "Đang hoạt động",
+    "locked": "Tạm khóa",
+    "inactive": "Ngừng hoạt động",
+}
+
+
+def show_platform_companies(
+    companies: List[Dict[str, Any]],
+    profiles: List[Dict[str, Any]],
+    current_admin_id: str,
+    current_admin_email: str,
+) -> None:
+    """Quản trị viên hệ thống: Quản lý tất cả doanh nghiệp đăng ký trên nền tảng."""
+    render_page_header(
+        title="Quản lý Doanh nghiệp (Toàn nền tảng)",
+        description="Xem, tìm kiếm, phê duyệt yêu cầu đăng ký, chỉnh sửa thông tin, khóa/mở khóa và theo dõi hoạt động các doanh nghiệp.",
+        breadcrumb="PLATFORM ADMIN / ENTERPRISES",
+        badges=[
+            {"text": f"{len(companies)} Doanh nghiệp", "type": "indigo"},
+            {"text": "Platform Scope", "type": "success"},
+        ],
+        icon="layers",
+    )
+
+    total_co = len(companies)
+    pending_co = sum(1 for c in companies if c.get("status") == "pending")
+    pending_cancel_co = sum(1 for c in companies if c.get("cancel_request_status") == "pending")
+    active_co = sum(1 for c in companies if c.get("status") == "active")
+    locked_co = sum(1 for c in companies if c.get("status") in ("locked", "inactive"))
+    total_members = sum(
+        (c.get("company_members") or [{}])[0].get("count", 0)
+        if isinstance(c.get("company_members"), list) and c.get("company_members")
+        else 0
+        for c in companies
+    )
+
+    k1, k2, k3, k4 = st.columns(4)
+    with k1:
+        _render_kpi_card("Tổng doanh nghiệp", f"{total_co:,}", f"{total_members:,} nhân sự toàn nền tảng", "badge-soft-indigo")
+    with k2:
+        _render_kpi_card("Đang hoạt động", f"{active_co:,}", "Trạng thái active", "badge-soft-success")
+    with k3:
+        _render_kpi_card("Chờ duyệt / Yêu cầu hủy", f"{pending_co:,} / {pending_cancel_co:,}", "Đăng ký mới / Hủy DN", "badge-soft-warning" if (pending_co or pending_cancel_co) else "badge-soft-neutral")
+    with k4:
+        _render_kpi_card("Tạm khóa / Ngừng", f"{locked_co:,}", "locked / inactive", "badge-soft-danger" if locked_co else "badge-soft-neutral")
+
+    st.markdown("<div style='height: 0.75rem;'></div>", unsafe_allow_html=True)
+
+    tab_list, tab_detail, tab_create = st.tabs([
+        "Danh sách Doanh nghiệp",
+        "Chi tiết, Phê duyệt & Điều hành",
+        "Tạo Doanh nghiệp mới",
+    ])
+
+    with tab_list:
+        if not companies:
+            render_empty_state(
+                icon="layers",
+                title="Chưa có doanh nghiệp nào trên nền tảng",
+                description="Bạn có thể tạo doanh nghiệp mới ở tab bên cạnh hoặc để người dùng gửi yêu cầu đăng ký từ ứng dụng chính.",
+            )
+        else:
+            f1, f2 = st.columns([1.8, 1])
+            with f1:
+                q = st.text_input(
+                    "Tìm kiếm doanh nghiệp (Tên, Mã DN, MST, Người đại diện, Email)",
+                    placeholder="Nhập từ khóa...",
+                    key="plat_co_search",
+                ).strip().lower()
+            with f2:
+                inv_opts = {
+                    "Tất cả trạng thái": None,
+                    "Chờ xác nhận (pending)": "pending",
+                    "Chờ duyệt hủy": "__cancel_pending__",
+                    "Đang hoạt động (active)": "active",
+                    "Tạm khóa (locked)": "locked",
+                    "Ngừng hoạt động (inactive)": "inactive",
+                }
+                sel_st_lbl = st.selectbox("Lọc trạng thái", list(inv_opts.keys()), key="plat_co_status_filter")
+                sel_st = inv_opts[sel_st_lbl]
+
+            shown = [
+                c for c in companies
+                if (
+                    sel_st is None
+                    or (sel_st == "__cancel_pending__" and c.get("cancel_request_status") == "pending")
+                    or (sel_st != "__cancel_pending__" and c.get("status") == sel_st)
+                )
+                and (
+                    not q
+                    or q in " ".join([
+                        str(c.get("name") or ""),
+                        str(c.get("company_code") or ""),
+                        str(c.get("slug") or ""),
+                        str(c.get("tax_code") or ""),
+                        str(c.get("representative_name") or ""),
+                        str(c.get("contact_email") or ""),
+                        str(c.get("industry") or ""),
+                    ]).lower()
+                )
+            ]
+
+            if not shown:
+                render_empty_state(icon="layers", title="Không tìm thấy doanh nghiệp phù hợp", description="Thử đổi bộ lọc hoặc xóa từ khóa tìm kiếm.")
+            else:
+                df_co = pd.DataFrame(
+                    [
+                        {
+                            "Tên doanh nghiệp": c.get("name", ""),
+                            "Mã DN": c.get("company_code") or c.get("slug") or "—",
+                            "Mã số thuế": c.get("tax_code") or "—",
+                            "Người đại diện": c.get("representative_name") or "—",
+                            "Email liên hệ": c.get("contact_email") or "—",
+                            "Nhân viên": (c.get("company_members") or [{}])[0].get("count", 0) if c.get("company_members") else 0,
+                            "Tài liệu": (c.get("company_documents") or [{}])[0].get("count", 0) if c.get("company_documents") else 0,
+                            "Giới hạn": int(c.get("max_members") or 50),
+                            "Enterprise (VIP)": "Đã bật VIP" if c.get("enterprise_enabled") else "Chưa bật",
+                            "Trạng thái": _COMPANY_STATUS_LABELS.get(c.get("status", "active"), c.get("status", "")),
+                            "Yêu cầu hủy": (
+                                "Chờ duyệt hủy"
+                                if c.get("cancel_request_status") == "pending"
+                                else ("Đã duyệt hủy" if c.get("cancel_request_status") == "approved" else ("Từ chối" if c.get("cancel_request_status") == "rejected" else "—"))
+                            ),
+                            "Ngày tạo": _fmt_dt(c.get("created_at")),
+                        }
+                        for c in shown
+                    ]
+                )
+                st.dataframe(df_co, use_container_width=True, hide_index=True)
+
+    with tab_detail:
+        if not companies:
+            st.info("Chưa có doanh nghiệp nào để xem chi tiết.")
+        else:
+            co_options = {
+                (
+                    f"{c['name']} [{_COMPANY_STATUS_LABELS.get(c.get('status', 'active'), c.get('status'))}"
+                    + (" | Chờ duyệt hủy" if c.get("cancel_request_status") == "pending" else "")
+                    + f"] — {c['id'][:8]}"
+                ): c
+                for c in companies
+            }
+            chosen_label = st.selectbox("Chọn doanh nghiệp để xem chi tiết & điều hành:", list(co_options.keys()), key="plat_co_select")
+            target = co_options[chosen_label]
+            cid = target["id"]
+            cur_status = target.get("status") or "active"
+
+            mem_cnt = (target.get("company_members") or [{}])[0].get("count", 0) if target.get("company_members") else 0
+            doc_cnt = (target.get("company_documents") or [{}])[0].get("count", 0) if target.get("company_documents") else 0
+
+            cur_ent_enabled = bool(target.get("enterprise_enabled", False))
+            with st.container(border=True):
+                st.markdown(f"#### 🏢 {escape(target.get('name') or '')}")
+                dc1, dc2, dc3, dc4 = st.columns(4)
+                dc1.metric("Trạng thái", _COMPANY_STATUS_LABELS.get(cur_status, cur_status))
+                dc2.metric("Quyền Enterprise (VIP)", "Đã kích hoạt" if cur_ent_enabled else "Chưa bật")
+                dc3.metric("Số nhân viên", f"{mem_cnt} / {int(target.get('max_members') or 50)}")
+                dc4.metric("Số tài liệu", f"{doc_cnt:,}")
+                st.caption(
+                    f"**Mã DN:** `{target.get('company_code') or '—'}` · **Slug:** `{target.get('slug') or '—'}` · "
+                    f"**MST:** {target.get('tax_code') or '—'} · **Đại diện:** {target.get('representative_name') or '—'} · "
+                    f"**Địa chỉ:** {target.get('address') or '—'}"
+                )
+
+            if target.get("cancel_request_status") == "pending":
+                with st.container(border=True):
+                    st.markdown("#### 🚫 Yêu cầu Hủy đăng ký Doanh nghiệp (Chờ duyệt & hủy quyền)")
+                    st.error(
+                        f"Doanh nghiệp **{target.get('name', '')}** đã gửi yêu cầu hủy đăng ký vào lúc **{_fmt_dt(target.get('cancel_requested_at'))}**. "
+                        "Khi phê duyệt hủy, hệ thống sẽ **thu hồi quyền Enterprise (VIP)**, chuyển doanh nghiệp sang **Ngừng hoạt động (`inactive`)** và khóa toàn bộ thành viên doanh nghiệp."
+                    )
+                    if target.get("cancel_request_reason"):
+                        st.write(f"**Lý do từ doanh nghiệp:** {target.get('cancel_request_reason')}")
+                    cancel_review_note = st.text_input("Ghi chú duyệt / từ chối hủy (tùy chọn)", key=f"plat_cancel_note_{cid}")
+                    cc1, cc2 = st.columns(2)
+                    with cc1:
+                        if st.button("✅ Duyệt hủy & Hủy quyền", type="primary", use_container_width=True, key=f"plat_app_cancel_btn_{cid}"):
+                            ok, msg = review_company_cancellation_platform(cid, "approve", current_admin_id, current_admin_email, cancel_review_note)
+                            if ok:
+                                st.success(msg)
+                                st.rerun()
+                            else:
+                                st.error(msg)
+                    with cc2:
+                        if st.button("❌ Từ chối yêu cầu hủy", use_container_width=True, key=f"plat_rej_cancel_btn_{cid}"):
+                            ok, msg = review_company_cancellation_platform(cid, "reject", current_admin_id, current_admin_email, cancel_review_note)
+                            if ok:
+                                st.success(msg)
+                                st.rerun()
+                            else:
+                                st.error(msg)
+
+            if cur_status == "pending":
+                with st.container(border=True):
+                    st.markdown("#### ✅ Phê duyệt yêu cầu đăng ký Doanh nghiệp")
+                    st.warning("Doanh nghiệp này đang ở trạng thái **Chờ xác nhận**. Khi được phê duyệt, doanh nghiệp sẽ kích hoạt và người tạo nắm vai trò Quản trị viên doanh nghiệp.")
+                    approve_note = st.text_input("Ghi chú phê duyệt / lý do từ chối (tùy chọn)", key=f"plat_app_note_{cid}")
+                    ap1, ap2 = st.columns(2)
+                    with ap1:
+                        if st.button("✅ Phê duyệt & Kích hoạt", type="primary", use_container_width=True, key=f"plat_app_btn_{cid}"):
+                            ok, msg = approve_or_reject_company_platform(cid, "approve", current_admin_id, current_admin_email, approve_note)
+                            if ok:
+                                st.success(msg)
+                                st.rerun()
+                            else:
+                                st.error(msg)
+                    with ap2:
+                        if st.button("❌ Từ chối yêu cầu", use_container_width=True, key=f"plat_rej_btn_{cid}"):
+                            ok, msg = approve_or_reject_company_platform(cid, "reject", current_admin_id, current_admin_email, approve_note)
+                            if ok:
+                                st.success(msg)
+                                st.rerun()
+                            else:
+                                st.error(msg)
+
+            col_edit, col_lock = st.columns([1.35, 1], gap="medium")
+            with col_edit:
+                with st.container(border=True):
+                    st.markdown("#### ✏️ Chỉnh sửa thông tin doanh nghiệp")
+                    with st.form(f"plat_edit_co_form_{cid}"):
+                        e_name = st.text_input("Tên doanh nghiệp", value=target.get("name") or "")
+                        ec1, ec2 = st.columns(2)
+                        with ec1:
+                            e_code = st.text_input("Mã doanh nghiệp", value=target.get("company_code") or "")
+                            e_tax = st.text_input("Mã số thuế", value=target.get("tax_code") or "")
+                            e_email = st.text_input("Email liên hệ", value=target.get("contact_email") or "")
+                        with ec2:
+                            e_rep = st.text_input("Người đại diện", value=target.get("representative_name") or "")
+                            e_ind = st.text_input("Ngành nghề", value=target.get("industry") or "")
+                            e_phone = st.text_input("Số điện thoại", value=target.get("contact_phone") or "")
+                        e_addr = st.text_input("Địa chỉ", value=target.get("address") or "")
+                        e_logo = st.text_input("URL Logo (tùy chọn)", value=target.get("logo_url") or "")
+                        e_max = st.number_input("Giới hạn số nhân viên", min_value=1, max_value=10000, value=int(target.get("max_members") or 50))
+                        save_co = st.form_submit_button("Lưu thông tin", type="primary", use_container_width=True)
+
+                    if save_co:
+                        ok, msg = update_company_platform(
+                            cid,
+                            {
+                                "name": e_name.strip(),
+                                "company_code": e_code.strip().upper() or None,
+                                "tax_code": e_tax.strip() or None,
+                                "representative_name": e_rep.strip() or None,
+                                "industry": e_ind.strip() or None,
+                                "address": e_addr.strip() or None,
+                                "logo_url": e_logo.strip() or None,
+                                "contact_email": e_email.strip() or None,
+                                "contact_phone": e_phone.strip() or None,
+                                "max_members": int(e_max),
+                            },
+                            actor_id=current_admin_id,
+                            actor_email=current_admin_email,
+                        )
+                        if ok:
+                            st.success(msg)
+                            st.rerun()
+                        else:
+                            st.error(msg)
+
+            with col_lock:
+                with st.container(border=True):
+                    st.markdown("#### 🔐 Điều chỉnh trạng thái & Enterprise (VIP)")
+                    st.write(f"Doanh nghiệp: **{target.get('name')}**")
+                    st.write(f"Trạng thái hiện tại: **{_COMPANY_STATUS_LABELS.get(cur_status, cur_status)}**")
+                    st.write(
+                        f"Quyền Enterprise (VIP): **{'Đã mở khóa' if cur_ent_enabled else 'Chưa kích hoạt'}**"
+                        + (f" (từ {_fmt_dt(target.get('enterprise_enabled_at'))})" if cur_ent_enabled and target.get("enterprise_enabled_at") else "")
+                    )
+                    if cur_ent_enabled:
+                        if st.button("⛔ Thu hồi quyền Enterprise (VIP)", key=f"plat_revoke_ent_{cid}", use_container_width=True):
+                            ok, msg = set_company_enterprise_access_platform(cid, False, current_admin_id, current_admin_email)
+                            if ok:
+                                st.success(msg)
+                                st.rerun()
+                            else:
+                                st.error(msg)
+                    elif cur_status == "active":
+                        if st.button("⭐ Kích hoạt quyền Enterprise (VIP)", key=f"plat_enable_ent_{cid}", type="primary", use_container_width=True):
+                            ok, msg = set_company_enterprise_access_platform(cid, True, current_admin_id, current_admin_email)
+                            if ok:
+                                st.success(msg)
+                                st.rerun()
+                            else:
+                                st.error(msg)
+                    else:
+                        st.caption("Doanh nghiệp cần được phê duyệt (active) trước khi bật Enterprise (VIP).")
+                    st.divider()
+                    st.caption("Khi tạm khóa hoặc ngừng hoạt động, toàn bộ nhân viên và quản trị viên doanh nghiệp này không thể truy cập dữ liệu công ty.")
+                    if cur_status != "active":
+                        if st.button("🔓 Kích hoạt / Mở khóa", key=f"plat_unlock_co_{cid}", type="primary", use_container_width=True):
+                            ok, msg = toggle_company_status_platform(cid, "active", current_admin_id, current_admin_email)
+                            if ok:
+                                st.success(msg)
+                                st.rerun()
+                            else:
+                                st.error(msg)
+                    if cur_status != "locked":
+                        if st.button("🔒 Tạm khóa doanh nghiệp", key=f"plat_lock_co_{cid}", use_container_width=True):
+                            ok, msg = toggle_company_status_platform(cid, "locked", current_admin_id, current_admin_email)
+                            if ok:
+                                st.success(msg)
+                                st.rerun()
+                            else:
+                                st.error(msg)
+                    if cur_status != "inactive":
+                        if st.button("⛔ Ngừng hoạt động", key=f"plat_inact_co_{cid}", use_container_width=True):
+                            ok, msg = toggle_company_status_platform(cid, "inactive", current_admin_id, current_admin_email)
+                            if ok:
+                                st.success(msg)
+                                st.rerun()
+                            else:
+                                st.error(msg)
+
+            # Hoạt động & nhân sự gần đây của doanh nghiệp đang xem
+            with st.container(border=True):
+                st.markdown("#### 📋 Nhân sự & Nhật ký hoạt động của Doanh nghiệp")
+                co_members = fetch_all_company_members_platform(company_id=cid)
+                co_logs = fetch_platform_audit_logs(company_id=cid, limit=100)
+                st.caption(f"Nhân viên trực thuộc ({len(co_members)}) · Nhật ký gần nhất ({len(co_logs)})")
+                if co_members:
+                    st.dataframe(
+                        pd.DataFrame([
+                            {
+                                "Email": (m.get("user_profiles") or {}).get("email", "—"),
+                                "Họ tên": (m.get("user_profiles") or {}).get("full_name") or "—",
+                                "Phòng ban": (m.get("departments") or {}).get("name") or "Chưa gán",
+                                "Vai trò DN": (m.get("company_roles") or {}).get("name", "—"),
+                                "Trạng thái": m.get("status", "active"),
+                            }
+                            for m in co_members
+                        ]),
+                        use_container_width=True,
+                        hide_index=True,
+                    )
+                if co_logs:
+                    st.dataframe(
+                        pd.DataFrame([
+                            {
+                                "Thời gian": _fmt_dt(l.get("created_at")),
+                                "Người thực hiện": l.get("actor_email") or "—",
+                                "Hành động": l.get("action") or "",
+                                "Trạng thái": l.get("status") or "success",
+                                "Đối tượng": l.get("target_type") or "—",
+                            }
+                            for l in co_logs
+                        ]),
+                        use_container_width=True,
+                        hide_index=True,
+                    )
+
+    with tab_create:
+        with st.container(border=True):
+            st.markdown("#### ➕ Tạo Doanh nghiệp mới trên nền tảng")
+            st.caption("Hệ thống tự động khởi tạo phòng ban mặc định và 4 vai trò chuẩn (Quản trị viên doanh nghiệp, Nhân viên xử lý hồ sơ nhân sự, Nhân viên phân tích tài liệu, Người xem).")
+            owner_choices = {"— Chưa gán quản trị viên —": None}
+            for p in profiles:
+                owner_choices[f"{p.get('full_name') or p['email']} ({p['email']})"] = p["id"]
+
+            with st.form("plat_create_co_form", clear_on_submit=True):
+                c_name = st.text_input("Tên doanh nghiệp *", placeholder="Công ty TNHH Giải pháp Tài liệu ABC")
+                c1, c2 = st.columns(2)
+                with c1:
+                    c_code = st.text_input("Mã doanh nghiệp", placeholder="ABC-CORP")
+                    c_tax = st.text_input("Mã số thuế", placeholder="0101234567")
+                    c_email = st.text_input("Email liên hệ", placeholder="contact@abc.vn")
+                with c2:
+                    c_rep = st.text_input("Người đại diện", placeholder="Nguyễn Văn A")
+                    c_ind = st.text_input("Ngành nghề", placeholder="Tài chính / Nhân sự / Công nghệ")
+                    c_phone = st.text_input("Số điện thoại", placeholder="0901234567")
+                c_addr = st.text_input("Địa chỉ trụ sở", placeholder="Quận 1, TP. Hồ Chí Minh")
+                c_max = st.number_input("Số nhân viên tối đa", min_value=1, max_value=10000, value=50)
+                c_ent_vip = st.checkbox("Kích hoạt sẵn quyền Enterprise (VIP) ngay khi tạo", value=False)
+                c_owner = st.selectbox("Chỉ định Quản trị viên doanh nghiệp đầu tiên", list(owner_choices.keys()))
+                submitted = st.form_submit_button("Tạo Doanh nghiệp", type="primary")
+
+            if submitted:
+                ok, msg = create_company_platform(
+                    name=c_name,
+                    company_code=c_code,
+                    tax_code=c_tax,
+                    representative_name=c_rep,
+                    address=c_addr,
+                    industry=c_ind,
+                    contact_email=c_email,
+                    contact_phone=c_phone,
+                    max_members=int(c_max),
+                    owner_user_id=owner_choices[c_owner],
+                    actor_id=current_admin_id,
+                    actor_email=current_admin_email,
+                    enterprise_enabled=bool(c_ent_vip),
+                )
+                if ok:
+                    st.success(msg)
+                    st.rerun()
+                else:
+                    st.error(msg)
+
+
+def show_platform_company_members(
+    companies: List[Dict[str, Any]],
+    members: List[Dict[str, Any]],
+    profiles: List[Dict[str, Any]],
+    audit_logs: List[Dict[str, Any]],
+    current_admin_id: str,
+    current_admin_email: str,
+) -> None:
+    """Quản trị viên hệ thống: Quản lý nhân viên thuộc mọi doanh nghiệp & giám sát Audit Logs."""
+    render_page_header(
+        title="Nhân viên & Nhật ký Doanh nghiệp",
+        description="Tra cứu nhân viên thuộc tất cả doanh nghiệp, xem chi tiết tài khoản, khóa/mở khóa, xem lịch sử hoạt động và giám sát audit toàn hệ thống.",
+        breadcrumb="PLATFORM ADMIN / ENTERPRISE MEMBERS",
+        badges=[
+            {"text": f"{len(members)} Thành viên", "type": "indigo"},
+            {"text": f"{len(audit_logs)} Audit Events", "type": "neutral"},
+        ],
+        icon="shield",
+    )
+
+    tab_mem, tab_assign, tab_audit = st.tabs(["Nhân viên các Doanh nghiệp", "Gán tài khoản vào Doanh nghiệp", "Nhật ký Doanh nghiệp"])
+
+    with tab_mem:
+        co_filter_opts = {"Tất cả doanh nghiệp": None}
+        for c in companies:
+            co_filter_opts[c["name"]] = c["id"]
+
+        fc1, fc2 = st.columns([1, 1.4])
+        with fc1:
+            sel_co_name = st.selectbox("Lọc theo Doanh nghiệp", list(co_filter_opts.keys()), key="plat_mem_co_filter")
+            sel_co_id = co_filter_opts[sel_co_name]
+        with fc2:
+            mem_q = st.text_input("Tìm nhân viên (Tên, Email, Doanh nghiệp, Vai trò)", placeholder="Nhập từ khóa...", key="plat_mem_search").strip().lower()
+
+        filtered_m = []
+        for m in members:
+            if sel_co_id and m.get("company_id") != sel_co_id:
+                continue
+            up = m.get("user_profiles") or {}
+            cr = m.get("company_roles") or {}
+            dp = m.get("departments") or {}
+            co = m.get("companies") or {}
+            if mem_q:
+                hay = f"{up.get('email','')} {up.get('full_name','')} {cr.get('name','')} {dp.get('name','')} {co.get('name','')}".lower()
+                if mem_q not in hay:
+                    continue
+            filtered_m.append(m)
+
+        if not filtered_m:
+            render_empty_state(icon="shield", title="Chưa có nhân viên nào phù hợp", description="Hãy gán tài khoản vào doanh nghiệp hoặc đổi bộ lọc.")
+        else:
+            df_m = pd.DataFrame(
+                [
+                    {
+                        "Doanh nghiệp": (m.get("companies") or {}).get("name", "—"),
+                        "Email": (m.get("user_profiles") or {}).get("email", "—"),
+                        "Họ tên": (m.get("user_profiles") or {}).get("full_name") or "—",
+                        "Phòng ban": (m.get("departments") or {}).get("name") or "Chưa gán",
+                        "Vai trò DN": (m.get("company_roles") or {}).get("name", "—"),
+                        "Trạng thái TV": m.get("status", "active"),
+                        "Tài khoản": "Hoạt động" if (m.get("user_profiles") or {}).get("is_active", True) else "Đã khóa",
+                        "Ngày tham gia": _fmt_dt(m.get("joined_at")),
+                    }
+                    for m in filtered_m
+                ]
+            )
+            st.dataframe(df_m, use_container_width=True, hide_index=True)
+
+            st.markdown("<div style='height: 0.75rem;'></div>", unsafe_allow_html=True)
+            m_opts = {
+                f"[{(m.get('companies') or {}).get('name', '')}] {(m.get('user_profiles') or {}).get('email', '')} — {(m.get('company_roles') or {}).get('name', '')}": m
+                for m in filtered_m
+            }
+            chosen_m_lbl = st.selectbox("Chọn nhân viên để xem chi tiết & điều chỉnh:", list(m_opts.keys()), key="plat_edit_mem_select")
+            chosen_m = m_opts[chosen_m_lbl]
+            m_cid = chosen_m["company_id"]
+            target_uid = chosen_m["user_id"]
+            target_profile = next((p for p in profiles if p.get("id") == target_uid), chosen_m.get("user_profiles") or {})
+            user_companies = [m for m in members if m.get("user_id") == target_uid]
+
+            col_detail, col_edit_mem = st.columns([1.05, 1.15], gap="medium")
+            with col_detail:
+                with st.container(border=True):
+                    st.markdown("#### 👤 Chi tiết Tài khoản & Doanh nghiệp tham gia")
+                    acc_active = bool(target_profile.get("is_active", True))
+                    st.write(f"**Họ tên:** {target_profile.get('full_name') or '—'}")
+                    st.write(f"**Email:** {target_profile.get('email') or '—'}")
+                    st.write(
+                        f"**Quyền hệ thống (`user_profiles.role`):** `{target_profile.get('role', 'user')}` · "
+                        f"**Trạng thái TK:** {'Hoạt động' if acc_active else 'Đã khóa'}"
+                    )
+                    st.caption(
+                        f"Tổng lượt dùng AI: **{int(target_profile.get('total_feature_uses') or 0):,}** · "
+                        f"Đăng nhập gần nhất: **{_fmt_dt(target_profile.get('last_login_at'))}**"
+                    )
+
+                    is_self_acc = target_uid == current_admin_id
+                    if st.button(
+                        "🔒 Khóa tài khoản toàn hệ thống" if acc_active else "🔓 Mở khóa tài khoản toàn hệ thống",
+                        disabled=is_self_acc,
+                        key=f"plat_mem_toggle_acc_{target_uid}",
+                        use_container_width=True,
+                    ):
+                        ok, msg = update_user_active_status(
+                            target_uid,
+                            not acc_active,
+                            actor_id=current_admin_id,
+                            actor_email=current_admin_email,
+                        )
+                        if ok:
+                            st.success(msg)
+                            st.rerun()
+                        else:
+                            st.error(msg)
+
+                    st.markdown(f"**Doanh nghiệp đang tham gia ({len(user_companies)}):**")
+                    for uc in user_companies:
+                        st.caption(
+                            f"• **{(uc.get('companies') or {}).get('name', '—')}** — "
+                            f"Vai trò: {(uc.get('company_roles') or {}).get('name', '—')} "
+                            f"({uc.get('status', 'active')})"
+                        )
+
+            with col_edit_mem:
+                with st.container(border=True):
+                    st.markdown("#### ⚙️ Điều chỉnh vai trò / phòng ban / trạng thái tại Doanh nghiệp")
+                    roles = fetch_company_roles_platform(m_cid)
+                    depts = fetch_company_departments_platform(m_cid)
+
+                    role_map = {r["name"]: r["id"] for r in roles}
+                    dept_map = {"— Không thuộc phòng ban —": None}
+                    for d in depts:
+                        dept_map[d["name"]] = d["id"]
+
+                    cur_role_name = next((r["name"] for r in roles if r["id"] == chosen_m.get("role_id")), next(iter(role_map), ""))
+                    cur_dept_name = next((d["name"] for d in depts if d["id"] == chosen_m.get("department_id")), "— Không thuộc phòng ban —")
+
+                    new_role_name = st.selectbox("Vai trò trong doanh nghiệp", list(role_map.keys()), index=list(role_map.keys()).index(cur_role_name) if cur_role_name in role_map else 0, key="plat_mem_role")
+                    new_dept_name = st.selectbox("Phòng ban", list(dept_map.keys()), index=list(dept_map.keys()).index(cur_dept_name) if cur_dept_name in dept_map else 0, key="plat_mem_dept")
+                    status_opts = ["active", "suspended", "inactive"]
+                    cur_st_idx = status_opts.index(chosen_m.get("status")) if chosen_m.get("status") in status_opts else 0
+                    new_status = st.selectbox("Trạng thái thành viên", status_opts, index=cur_st_idx, key="plat_mem_status")
+
+                    b1, b2 = st.columns(2)
+                    with b1:
+                        if st.button("💾 Lưu thay đổi", type="primary", use_container_width=True, key="plat_save_mem_btn"):
+                            ok, msg = assign_or_update_member_platform(
+                                company_id=m_cid,
+                                user_id=target_uid,
+                                role_id=role_map[new_role_name],
+                                department_id=dept_map[new_dept_name],
+                                status=new_status,
+                                actor_id=current_admin_id,
+                                actor_email=current_admin_email,
+                            )
+                            if ok:
+                                st.success(msg)
+                                st.rerun()
+                            else:
+                                st.error(msg)
+                    with b2:
+                        if st.button("🗑️ Gỡ khỏi doanh nghiệp", use_container_width=True, key="plat_del_mem_btn"):
+                            ok, msg = remove_member_platform(m_cid, chosen_m["id"], current_admin_id, current_admin_email)
+                            if ok:
+                                st.success(msg)
+                                st.rerun()
+                            else:
+                                st.error(msg)
+
+            with st.container(border=True):
+                st.markdown("#### 📜 Lịch sử hoạt động của tài khoản đang chọn")
+                u_hist = fetch_user_activity_history_platform(target_uid, limit=50)
+                h1, h2 = st.columns(2)
+                with h1:
+                    st.caption(f"Sử dụng tính năng AI ({len(u_hist['feature_logs'])})")
+                    if u_hist["feature_logs"]:
+                        st.dataframe(
+                            pd.DataFrame([
+                                {
+                                    "Thời gian": _fmt_dt(x.get("created_at")),
+                                    "Tính năng": x.get("feature_name", ""),
+                                    "Doanh nghiệp": (x.get("companies") or {}).get("name") or "Cá nhân",
+                                    "Trạng thái": x.get("status", "success"),
+                                }
+                                for x in u_hist["feature_logs"]
+                            ]),
+                            use_container_width=True,
+                            hide_index=True,
+                        )
+                    else:
+                        st.caption("Chưa có lượt sử dụng AI nào.")
+                with h2:
+                    st.caption(f"Thao tác quản trị / tài liệu ({len(u_hist['audit_logs'])})")
+                    if u_hist["audit_logs"]:
+                        st.dataframe(
+                            pd.DataFrame([
+                                {
+                                    "Thời gian": _fmt_dt(x.get("created_at")),
+                                    "Doanh nghiệp": (x.get("companies") or {}).get("name") or "Nền tảng",
+                                    "Hành động": x.get("action", ""),
+                                    "Trạng thái": x.get("status", "success"),
+                                }
+                                for x in u_hist["audit_logs"]
+                            ]),
+                            use_container_width=True,
+                            hide_index=True,
+                        )
+                    else:
+                        st.caption("Chưa có thao tác audit nào.")
+
+    with tab_assign:
+        with st.container(border=True):
+            st.markdown("#### ➕ Gán tài khoản người dùng vào Doanh nghiệp")
+            if not companies or not profiles:
+                st.info("Cần có ít nhất 1 doanh nghiệp và 1 tài khoản người dùng.")
+            else:
+                co_map = {c["name"]: c["id"] for c in companies}
+                sel_co_assign = st.selectbox("Chọn Doanh nghiệp", list(co_map.keys()), key="plat_assign_co")
+                assign_cid = co_map[sel_co_assign]
+                assign_roles = fetch_company_roles_platform(assign_cid)
+                assign_depts = fetch_company_departments_platform(assign_cid)
+
+                user_map = {f"{p.get('full_name') or p['email']} ({p['email']})": p["id"] for p in profiles}
+                r_map = {r["name"]: r["id"] for r in assign_roles}
+                d_map = {"— Không thuộc phòng ban —": None}
+                for d in assign_depts:
+                    d_map[d["name"]] = d["id"]
+
+                sel_u = st.selectbox("Chọn tài khoản người dùng", list(user_map.keys()), key="plat_assign_user")
+                sel_r = st.selectbox("Chọn vai trò", list(r_map.keys()), key="plat_assign_role") if r_map else None
+                sel_d = st.selectbox("Chọn phòng ban", list(d_map.keys()), key="plat_assign_dept")
+
+                if st.button("Gán vào Doanh nghiệp", type="primary", disabled=not sel_r, key="plat_assign_submit"):
+                    ok, msg = assign_or_update_member_platform(
+                        company_id=assign_cid,
+                        user_id=user_map[sel_u],
+                        role_id=r_map[sel_r],
+                        department_id=d_map[sel_d],
+                        status="active",
+                        actor_id=current_admin_id,
+                        actor_email=current_admin_email,
+                    )
+                    if ok:
+                        st.success(msg)
+                        st.rerun()
+                    else:
+                        st.error(msg)
+
+    with tab_audit:
+        if not audit_logs:
+            render_empty_state(icon="shield", title="Chưa có nhật ký quản trị doanh nghiệp", description="Mọi thao tác tạo doanh nghiệp, phân quyền, tải/xóa tài liệu sẽ được ghi lại tại đây.")
+        else:
+            df_audit = pd.DataFrame(
+                [
+                    {
+                        "Thời gian": _fmt_dt(a.get("created_at")),
+                        "Doanh nghiệp": (a.get("companies") or {}).get("name", "Nền tảng"),
+                        "Người thực hiện": a.get("actor_email") or str(a.get("actor_user_id") or "—"),
+                        "Hành động": a.get("action", ""),
+                        "Trạng thái": a.get("status", "success"),
+                        "Đối tượng": a.get("target_type", ""),
+                        "Chi tiết": str(a.get("details") or {}),
+                    }
+                    for a in audit_logs
+                ]
+            )
+            st.dataframe(df_audit, use_container_width=True, hide_index=True, height=460)
+
+
 def load_admin_data():
     """Tải đồng bộ dữ liệu quản trị thời gian thực từ Supabase."""
     with st.spinner("Đang đồng bộ dữ liệu quản trị từ Supabase..."):
@@ -809,9 +1492,11 @@ def render_admin_sidebar(admin_nav_items: List[Dict[str, Any]], active_key: str)
             '</div></div>'
         )
         st.markdown(brand_html, unsafe_allow_html=True)
-        st.markdown('<div class="sd-nav-group-label">Quản trị hệ thống</div>', unsafe_allow_html=True)
+        st.markdown('<div class="sd-nav-group-label">Quản trị Hệ thống</div>', unsafe_allow_html=True)
 
         for item in admin_nav_items:
+            if item.get("group") == "enterprise":
+                continue
             is_active = item["key"] == active_key
             if st.button(
                 item["label"],
@@ -821,6 +1506,20 @@ def render_admin_sidebar(admin_nav_items: List[Dict[str, Any]], active_key: str)
             ):
                 if not is_active:
                     st.switch_page(item["page"])
+
+        enterprise_items = [item for item in admin_nav_items if item.get("group") == "enterprise"]
+        if enterprise_items:
+            st.markdown('<div class="sd-nav-group-label">Quản trị Doanh nghiệp</div>', unsafe_allow_html=True)
+            for item in enterprise_items:
+                is_active = item["key"] == active_key
+                if st.button(
+                    item["label"],
+                    key=f"admin_nav_btn_{item['key']}",
+                    type="primary" if is_active else "secondary",
+                    use_container_width=True,
+                ):
+                    if not is_active:
+                        st.switch_page(item["page"])
 
         st.markdown("<div style='height: 12px;'></div>", unsafe_allow_html=True)
         if st.button("Làm mới dữ liệu", key="admin_refresh_btn", use_container_width=True):
