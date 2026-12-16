@@ -62,20 +62,34 @@ class HybridTest(unittest.TestCase):
         self.assertEqual(wb.sheetnames,['Hoa don ban hang']); self.assertEqual(wb.active['E2'].value,'SON05889')
     def test_request_json_and_usage(self):
         body={'choices':[{'finish_reason':'stop','message':{'content':'{"ho_ten":null}'}}], 'usage':{'prompt_tokens':100,'completion_tokens':10,'total_tokens':110}}
-        with patch('logic.hybrid_extraction_logic.build_opener') as op:
-            res=op.return_value.open.return_value.__enter__.return_value; res.read.return_value=json.dumps(body).encode()
+        with patch('logic.hybrid_extraction_logic._request_groq', return_value=body) as op:
             data,usage=groq_extract('OCR',SCHEMAS['cv'],['ho_ten'],'fake-key')
             self.assertEqual(data,{'ho_ten':None}); self.assertEqual(usage['total_tokens'],110)
-            req=op.return_value.open.call_args.args[0]; payload=json.loads(req.data)
-            self.assertEqual(req.full_url,'https://api.groq.com/openai/v1/chat/completions'); self.assertEqual(payload['response_format'],{'type':'json_object'}); self.assertNotIn('tools',payload)
+            key,payload=op.call_args.args
+            self.assertEqual(key,'fake-key'); self.assertEqual(payload['response_format'],{'type':'json_object'}); self.assertNotIn('tools',payload)
     def test_no_key_or_oversize_no_network(self):
-        with patch('logic.hybrid_extraction_logic.build_opener') as op:
+        with patch('logic.hybrid_extraction_logic._request_groq') as op:
             with self.assertRaises(AIError): groq_extract('x',SCHEMAS['cv'],['ho_ten'],'')
             with self.assertRaises(AIError): groq_extract('x'*(MAX_AI_CHARS+1),SCHEMAS['cv'],['ho_ten'],'fake')
             op.assert_not_called()
     def test_malformed_response(self):
-        with patch('logic.hybrid_extraction_logic.build_opener') as op:
-            op.return_value.open.return_value.__enter__.return_value.read.return_value=b'not-json'
+        with patch('logic.hybrid_extraction_logic._request_groq', return_value={'choices':[{'finish_reason':'stop','message':{'content':'not-json'}}]}):
             with self.assertRaises(AIError): groq_extract('x',SCHEMAS['cv'],['ho_ten'],'fake')
+    def test_sdk_options_and_1010(self):
+        import sys, types
+        from logic.hybrid_extraction_logic import _request_groq
+        class StatusError(Exception):
+            status_code=403
+            response=types.SimpleNamespace(text='error code: 1010')
+        sdk=types.SimpleNamespace(Groq=MagicMock(), APIStatusError=StatusError, APIConnectionError=type('ConnectionError',(Exception,),{}))
+        with patch.dict(sys.modules, {'groq':sdk}):
+            create=sdk.Groq.return_value.__enter__.return_value.chat.completions.create
+            create.return_value.model_dump.return_value={'choices':[]}
+            self.assertEqual(_request_groq('fake',{'model':'demo'}),{'choices':[]})
+            self.assertEqual(sdk.Groq.call_args.kwargs['max_retries'],0)
+            self.assertFalse(sdk.Groq.call_args.kwargs['http_client'].follow_redirects)
+            create.side_effect=StatusError()
+            with self.assertRaisesRegex(AIError,'Cloudflare 1010'):
+                _request_groq('fake',{'model':'demo'})
 
 if __name__=='__main__': unittest.main()

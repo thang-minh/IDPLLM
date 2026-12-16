@@ -66,10 +66,15 @@ def _rgb(image):
     return bg.convert('RGB')
 
 
-def _ocr_image(image, language='vie+eng'):
-    import pytesseract
-    return pytesseract.image_to_string(_rgb(image),lang=language,timeout=60).strip()
+def _ocr_image(image, language="vie+eng"):
+    from .ocr_engine_logic import recognize_image
 
+    result = recognize_image(
+        _rgb(image),
+        language=language
+    )
+
+    return result["text"]
 
 def _ocr_page(page, language='vie+eng'):
     return _ocr_image(_pdf_image(page),language)

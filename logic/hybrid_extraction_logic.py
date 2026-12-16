@@ -4,8 +4,6 @@ import json
 import os
 import re
 import unicodedata
-from urllib.request import Request, HTTPRedirectHandler, build_opener
-from urllib.error import HTTPError, URLError
 from logic.structured_extraction_logic import SCHEMAS, MAX_FIELD, normalize, check_values, source_signature
 
 DEFAULT_MODEL = 'openai/gpt-oss-20b'
@@ -17,9 +15,27 @@ MAX_OUTPUT = 4096
 class AIError(RuntimeError):
     pass
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
+def _request_groq(api_key, payload):
+    """Use the provider's official client, with no automatic retries or redirects."""
+    try:
+        import httpx
+        from groq import Groq, APIStatusError, APIConnectionError
+    except ImportError:
+        raise AIError('Thiếu Groq SDK. Cài bằng python -m pip install groq.') from None
+    try:
+        with httpx.Client(follow_redirects=False, timeout=45.0) as http:
+            with Groq(api_key=api_key, base_url='https://api.groq.com',
+                      http_client=http, timeout=45.0, max_retries=0) as client:
+                return client.chat.completions.create(**payload).model_dump()
+    except APIStatusError as exc:
+        if exc.status_code == 403 and 'error code: 1010' in exc.response.text.lower():
+            raise AIError('Groq HTTP 403 / Cloudflare 1010: client bị từ chối. Liên hệ hỗ trợ Groq nếu SDK chính thức vẫn lỗi.') from None
+        hints = {400: 'Kiểm tra tham số hoặc model.', 401: 'Kiểm tra API key.',
+                 403: 'Kiểm tra quyền truy cập tài khoản hoặc model.',
+                 404: 'Kiểm tra endpoint hoặc model.', 429: 'Đã chạm hạn mức.'}
+        raise AIError(f'Groq HTTP {exc.status_code}; {hints.get(exc.status_code, "Dịch vụ trả về lỗi.")}') from None
+    except (APIConnectionError, TimeoutError, OSError):
+        raise AIError('Không kết nối được Groq hoặc quá thời gian chờ.') from None
 
 
 def target_fields(rec, mode='smart'):
@@ -50,10 +66,8 @@ def groq_extract(text, schema, targets, api_key, model=DEFAULT_MODEL):
     payload = {'model':model, 'messages':[{'role':'system','content':instructions},{'role':'user','content':json.dumps(data,ensure_ascii=False)}], 'response_format':{'type':'json_object'}, 'max_completion_tokens':MAX_OUTPUT, 'temperature':0}
     if model.startswith('openai/gpt-oss-'):
         payload['reasoning_effort'] = 'low'
-    req = Request('https://api.groq.com/openai/v1/chat/completions', data=json.dumps(payload).encode(), headers={'Authorization':'Bearer '+api_key,'Content-Type':'application/json'}, method='POST')
     try:
-        with build_opener(NoRedirect()).open(req, timeout=45) as res:
-            body = json.loads(res.read(2_000_001))
+        body = _request_groq(api_key, payload)
         if body['choices'][0].get('finish_reason') != 'stop':
             raise AIError('AI trả về kết quả chưa hoàn chỉnh.')
         result = json.loads(body['choices'][0]['message']['content'])
@@ -62,10 +76,6 @@ def groq_extract(text, schema, targets, api_key, model=DEFAULT_MODEL):
         usage = body.get('usage') or {}
         counts = {k: usage[k] for k in ('prompt_tokens','completion_tokens','total_tokens') if isinstance(usage.get(k), int) and usage[k]>=0}
         return result, counts
-    except HTTPError as exc:
-        raise AIError(f'Groq HTTP {exc.code}; kiểm tra API key, model, hạn mức hoặc kết nối.') from None
-    except (URLError, TimeoutError, OSError):
-        raise AIError('Không kết nối được Groq hoặc quá thời gian chờ.') from None
     except (KeyError, IndexError, TypeError, ValueError):
         raise AIError('Phản hồi Groq không đúng định dạng.') from None
 
