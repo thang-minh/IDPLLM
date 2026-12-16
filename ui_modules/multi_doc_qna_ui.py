@@ -2,6 +2,17 @@
 import streamlit as st
 import asyncio
 
+from logic.ai_pipeline_service import (
+    build_tenant_rag_index,
+    filter_authorized_documents,
+    query_tenant_rag,
+)
+from logic.company_document_service import (
+    fetch_company_documents_filtered,
+    fetch_my_company_group_ids,
+)
+from logic.company_service import fetch_company_member_permissions, has_permission
+from logic.security_service import is_company_enterprise_eligible
 from logic.multi_doc_qna_logic import (
     extract_text_from_uploaded_files,
     get_text_chunks,
@@ -42,6 +53,112 @@ def render_pipeline_tracker(current_step: int):
 # MAIN MULTI-DOC Q&A UI (RAG ENGINE)
 # =========================================================
 
+def _render_enterprise_rag_tab(membership, api_key, poppler_path_env=None):
+    eligible, elig_msg = is_company_enterprise_eligible(membership)
+    if not eligible:
+        st.warning(f"🔒 Tính năng Hỏi đáp Kho Tài liệu Doanh nghiệp yêu cầu Enterprise (VIP): {elig_msg}")
+        return
+
+    company = membership.get("companies") or {}
+    company_id = str(membership.get("company_id") or company.get("id") or "")
+    access_token = st.session_state.get("auth_access_token") or ""
+    auth_user = st.session_state.get("auth_user") or {}
+    user_id = str(auth_user.get("id") or "")
+    user_email = str(auth_user.get("email") or "")
+    member_id = str(membership.get("id") or "")
+
+    if not (has_permission(membership, "doc_qna_graph") or has_permission(membership, "manage_documents")):
+        st.warning("⛔ Vai trò của bạn chưa được cấp quyền Hỏi đáp & Tri thức tài liệu doanh nghiệp (`doc_qna_graph`).")
+        return
+
+    overrides = fetch_company_member_permissions(company_id, member_id, access_token) if member_id else []
+    group_ids = fetch_my_company_group_ids(company_id, user_id, access_token)
+    all_docs = fetch_company_documents_filtered(company_id, access_token)
+    auth_docs = filter_authorized_documents(
+        all_docs, company_id, membership, user_id, access_token,
+        required_action="view", group_ids=group_ids, overrides=overrides,
+    )
+    if not auth_docs:
+        st.info("Chưa có tài liệu doanh nghiệp nào thuộc phạm vi quyền truy cập của bạn để đánh chỉ mục FAISS.")
+        return
+
+    doc_map = {str(d["id"]): d for d in auth_docs}
+    sel_ids = st.multiselect(
+        "Chọn tài liệu doanh nghiệp bạn được cấp quyền để lập chỉ mục FAISS:",
+        options=list(doc_map.keys()),
+        default=list(doc_map.keys())[:5],
+        format_func=lambda k: f"[v{doc_map[k].get('current_version_no') or 1}] {doc_map[k].get('title') or doc_map[k].get('file_name')}",
+        key=f"ent_rag_docs_{company_id}",
+    )
+
+    if st.button("⚡ Lập chỉ mục FAISS Kho Doanh nghiệp", type="primary", key=f"ent_rag_build_{company_id}", disabled=not sel_ids):
+        with st.spinner("Đang nạp mô hình Sentence Transformers & xây dựng FAISS Index cô lập..."):
+            try:
+                if st.session_state.mdqna_embedding_model is None:
+                    st.session_state.mdqna_embedding_model = get_embedding_model(
+                        model_name="sentence-transformers/paraphrase-multilingual-mpnet-base-v2"
+                    )
+                selected_docs = [doc_map[i] for i in sel_ids]
+                ok_b, msg_b, vs, info = build_tenant_rag_index(
+                    company_id=company_id,
+                    docs=selected_docs,
+                    membership=membership,
+                    user_id=user_id,
+                    user_email=user_email,
+                    access_token=access_token,
+                    poppler_path=poppler_path_env or "",
+                    embedding_model=st.session_state.mdqna_embedding_model,
+                    group_ids=group_ids,
+                    overrides=overrides,
+                )
+                if ok_b:
+                    st.session_state["ent_rag_vs"] = vs
+                    st.session_state["ent_rag_info"] = info
+                    st.session_state["ent_rag_company_id"] = company_id
+                    st.success(msg_b)
+                else:
+                    st.error(msg_b)
+            except Exception as exc:
+                st.error(f"Lỗi xây dựng chỉ mục FAISS doanh nghiệp: {exc}")
+
+    if st.session_state.get("ent_rag_vs") is not None and st.session_state.get("ent_rag_company_id") == company_id:
+        q_ent = st.text_input(
+            "Đặt câu hỏi trên các tài liệu doanh nghiệp đã đánh chỉ mục:",
+            key=f"ent_rag_query_{company_id}",
+            placeholder="Ví dụ: Điều khoản thanh toán hoặc trách nhiệm các bên được quy định thế nào?",
+        )
+        if st.button("🤖 Truy vấn & Trả lời có trích dẫn nguồn", type="primary", key=f"ent_rag_ask_{company_id}", disabled=not q_ent.strip() or not api_key):
+            with st.spinner("Đang truy xuất FAISS & kiểm tra ACL phía máy chủ..."):
+                info = st.session_state.get("ent_rag_info") or {}
+                ok_q, msg_q, res_q = query_tenant_rag(
+                    question=q_ent,
+                    vector_store=st.session_state["ent_rag_vs"],
+                    company_id=company_id,
+                    membership=membership,
+                    user_id=user_id,
+                    user_email=user_email,
+                    access_token=access_token,
+                    api_key=api_key,
+                    doc_map=info.get("doc_map") or doc_map,
+                    group_ids=group_ids,
+                    overrides=overrides,
+                )
+                st.session_state["ent_rag_result"] = (ok_q, msg_q, res_q)
+
+        if "ent_rag_result" in st.session_state:
+            ok_q, msg_q, res_q = st.session_state["ent_rag_result"]
+            if ok_q:
+                st.markdown(f"**🤖 Câu trả lời AI:**\n\n{res_q.get('answer', '')}")
+                cites = res_q.get("citations") or []
+                if cites:
+                    st.markdown("**Nguồn tài liệu tham chiếu (đã xác thực quyền ACL):**")
+                    for c in cites:
+                        with st.expander(f"📄 {c.get('title')} (v{c.get('version_no')}) — Score: {c.get('score', 0):.3f}"):
+                            st.write(c.get("excerpt"))
+            else:
+                st.warning(msg_q)
+
+
 def show_multi_doc_qna_ui(api_key, poppler_path_env=None):
     init_session_state_mdqna()
 
@@ -55,6 +172,20 @@ def show_multi_doc_qna_ui(api_key, poppler_path_env=None):
         ],
         icon="message",
     )
+
+    membership = st.session_state.get("active_company_membership")
+    if isinstance(membership, dict) and membership.get("company_id"):
+        t_ent, t_local = st.tabs(["🏢 Kho Tài liệu Doanh nghiệp (FAISS + ACL)", "📤 Tải PDF Cục bộ"])
+        with t_ent:
+            _render_enterprise_rag_tab(membership, api_key, poppler_path_env)
+        with t_local:
+            _show_local_multi_doc_qna_body(api_key, poppler_path_env)
+        return
+
+    _show_local_multi_doc_qna_body(api_key, poppler_path_env)
+
+
+def _show_local_multi_doc_qna_body(api_key, poppler_path_env=None):
 
     # Xác định step hiện tại cho Tracker
     step = 1

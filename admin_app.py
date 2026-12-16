@@ -24,7 +24,11 @@ load_dotenv()
 
 from logic.admin_service import (
     create_user_account_as_admin,
+    fetch_all_companies_platform,
+    fetch_all_company_members_platform,
     fetch_all_feedbacks,
+    fetch_all_user_profiles,
+    fetch_platform_audit_logs,
     has_any_admin,
     is_admin_service_ready,
 )
@@ -37,6 +41,8 @@ from ui_modules.admin_dashboard_ui import (
     show_admin_overview,
     show_feature_usage_matrix,
     show_feedback_management,
+    show_platform_companies,
+    show_platform_company_members,
 )
 from ui_modules.auth_ui import (
     is_authenticated,
@@ -132,22 +138,61 @@ def page_admin_feedbacks() -> None:
     )
 
 
+def page_platform_companies() -> None:
+    user = st.session_state.get("auth_user") or {}
+    profile = st.session_state.get("auth_profile") or {}
+    with st.spinner("Đang tải danh sách doanh nghiệp..."):
+        companies = fetch_all_companies_platform()
+        profiles = fetch_all_user_profiles()
+    show_platform_companies(
+        companies=companies,
+        profiles=profiles,
+        current_admin_id=user.get("id", ""),
+        current_admin_email=profile.get("email") or user.get("email") or "",
+    )
+
+
+def page_platform_company_members() -> None:
+    user = st.session_state.get("auth_user") or {}
+    profile = st.session_state.get("auth_profile") or {}
+    with st.spinner("Đang tải nhân viên và nhật ký doanh nghiệp..."):
+        companies = fetch_all_companies_platform()
+        members = fetch_all_company_members_platform()
+        profiles = fetch_all_user_profiles()
+        audit_logs = fetch_platform_audit_logs(limit=300)
+    show_platform_company_members(
+        companies=companies,
+        members=members,
+        profiles=profiles,
+        audit_logs=audit_logs,
+        current_admin_id=user.get("id", ""),
+        current_admin_email=profile.get("email") or user.get("email") or "",
+    )
+
+
 # Đăng ký toàn bộ endpoint Admin trước cổng Auth để deep-link không bị 404
 p_overview = st.Page(page_admin_overview, title="Tổng quan – SmartDoc Admin", url_path="overview", default=True)
 p_matrix = st.Page(page_admin_usage_matrix, title="Thống kê Tài khoản – SmartDoc Admin", url_path="usage-matrix")
 p_accounts = st.Page(page_admin_accounts, title="Quản lý Tài khoản – SmartDoc Admin", url_path="accounts")
 p_feedbacks = st.Page(page_admin_feedbacks, title="Phản hồi Feedback – SmartDoc Admin", url_path="feedbacks")
 p_logs = st.Page(page_admin_logs, title="Nhật ký Hoạt động – SmartDoc Admin", url_path="logs")
+p_companies = st.Page(page_platform_companies, title="Quản lý Doanh nghiệp – SmartDoc Admin", url_path="companies")
+p_company_members = st.Page(page_platform_company_members, title="Nhân viên Doanh nghiệp – SmartDoc Admin", url_path="company-members")
 
 ADMIN_NAV_ITEMS = [
-    {"key": "overview", "label": "Tổng quan hệ thống", "url_path": "", "page": p_overview},
-    {"key": "usage-matrix", "label": "Thống kê theo Tài khoản", "url_path": "usage-matrix", "page": p_matrix},
-    {"key": "accounts", "label": "Quản lý Tài khoản", "url_path": "accounts", "page": p_accounts},
-    {"key": "feedbacks", "label": "Phản hồi Feedback", "url_path": "feedbacks", "page": p_feedbacks},
-    {"key": "logs", "label": "Nhật ký Hoạt động", "url_path": "logs", "page": p_logs},
+    {"key": "overview", "group": "system", "label": "Tổng quan hệ thống", "url_path": "", "page": p_overview},
+    {"key": "usage-matrix", "group": "system", "label": "Thống kê theo Tài khoản", "url_path": "usage-matrix", "page": p_matrix},
+    {"key": "accounts", "group": "system", "label": "Quản lý Tài khoản", "url_path": "accounts", "page": p_accounts},
+    {"key": "feedbacks", "group": "system", "label": "Phản hồi Feedback", "url_path": "feedbacks", "page": p_feedbacks},
+    {"key": "logs", "group": "system", "label": "Nhật ký Hoạt động", "url_path": "logs", "page": p_logs},
+    {"key": "companies", "group": "enterprise", "label": "Quản lý Doanh nghiệp", "url_path": "companies", "page": p_companies},
+    {"key": "company-members", "group": "enterprise", "label": "Nhân viên & Nhật ký DN", "url_path": "company-members", "page": p_company_members},
 ]
 
-active_admin_page = st.navigation([p_overview, p_matrix, p_accounts, p_feedbacks, p_logs], position="hidden")
+active_admin_page = st.navigation(
+    [p_overview, p_matrix, p_accounts, p_feedbacks, p_logs, p_companies, p_company_members],
+    position="hidden",
+)
 
 # =========================================================
 # AUTH & ROLE GUARD

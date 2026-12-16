@@ -5,16 +5,23 @@ Tương thích đồng bộ với Design System Stripe/Linear hiện tại của
 """
 
 import hashlib
-import json
-import os
-import secrets
-import tempfile
 import time
 from html import escape
 from typing import Any, Dict, Optional, Tuple
 import streamlit as st
-import streamlit.components.v1 as components
 
+from logic.security_service import is_platform_admin, validate_jwt_claims
+from logic.session_security import (
+    SESSION_TTL_SECONDS as _SESSION_TTL_SECONDS,
+    compute_client_binding_hash,
+    create_server_session,
+    get_existing_pkce_challenge,
+    get_server_session,
+    pop_pkce_verifier,
+    revoke_server_session,
+    store_pkce_verifier,
+    touch_server_session,
+)
 from logic.supabase_service import (
     build_google_oauth_url,
     exchange_pkce_code,
@@ -22,6 +29,8 @@ from logic.supabase_service import (
     get_auth_provider_settings,
     get_supabase_config,
     is_supabase_configured,
+    refresh_auth_session,
+    request_password_reset,
     sign_in_with_email,
     sign_out,
     sign_up_with_email,
@@ -38,38 +47,19 @@ GOOGLE_SVG = (
 )
 
 
-_SESSION_STORE_PATH = os.path.join(tempfile.gettempdir(), "smartdoc_auth_sessions.json")
-_SESSION_TTL_SECONDS = 7 * 24 * 3600  # 7 ngày
-
-
 def _session_cookie_name(require_admin: bool = False) -> str:
     return "smartdoc_admin_sid" if require_admin else "smartdoc_user_sid"
 
 
-def _load_session_store() -> Dict[str, Dict[str, Any]]:
-    now = time.time()
-    if not os.path.exists(_SESSION_STORE_PATH):
-        return {}
+def _get_client_binding_hash(require_admin: bool = False) -> str:
+    ua = ""
     try:
-        with open(_SESSION_STORE_PATH, "r", encoding="utf-8") as f:
-            raw = json.load(f)
-        if isinstance(raw, dict):
-            return {
-                k: v
-                for k, v in raw.items()
-                if isinstance(v, dict) and float(v.get("expires_at", 0)) > now
-            }
+        headers = st.context.headers
+        ua = str(headers.get("User-Agent") or headers.get("user-agent") or "")
     except Exception:
         pass
-    return {}
-
-
-def _save_session_store(data: Dict[str, Dict[str, Any]]) -> None:
-    try:
-        with open(_SESSION_STORE_PATH, "w", encoding="utf-8") as f:
-            json.dump(data, f)
-    except Exception:
-        pass
+    scope = "admin" if require_admin else "user"
+    return compute_client_binding_hash(ua, scope)
 
 
 def _read_browser_cookie(name: str) -> Optional[str]:
@@ -81,98 +71,134 @@ def _read_browser_cookie(name: str) -> Optional[str]:
         return None
 
 
-def _persist_server_session(session_data: Dict[str, Any], require_admin: bool = False) -> str:
-    sid = secrets.token_urlsafe(32)
-    store = _load_session_store()
-    store[sid] = {
-        "scope": "admin" if require_admin else "user",
-        "access_token": session_data.get("access_token"),
-        "refresh_token": session_data.get("refresh_token"),
-        "expires_at": time.time() + _SESSION_TTL_SECONDS,
-    }
-    _save_session_store(store)
-    return sid
-
-
-def _delete_server_session(sid: Optional[str]) -> None:
-    if not sid:
-        return
-    store = _load_session_store()
-    if sid in store:
-        store.pop(sid, None)
-        _save_session_store(store)
-
-
 def set_auth_session(session_data: Dict[str, Any], require_admin: bool = False) -> None:
-    """Lưu phiên đăng nhập vào st.session_state và tạo cookie phiên bền vững trên server."""
-    st.session_state["auth_access_token"] = session_data.get("access_token")
-    st.session_state["auth_refresh_token"] = session_data.get("refresh_token")
+    """Lưu phiên đăng nhập vào st.session_state và lưu token đã mã hóa trên máy chủ."""
+    access_token = session_data.get("access_token") or ""
+    refresh_token = session_data.get("refresh_token")
+
+    st.session_state["auth_access_token"] = access_token
+    st.session_state["auth_refresh_token"] = refresh_token
     st.session_state["auth_user"] = session_data.get("user")
     st.session_state["auth_profile"] = session_data.get("profile")
+    st.session_state["auth_last_verified_at"] = time.time()
     st.session_state["_last_tracked_feature"] = None
 
     old_sid = st.session_state.get("auth_session_id")
     if old_sid:
-        _delete_server_session(old_sid)
+        revoke_server_session(old_sid)
 
-    sid = _persist_server_session(session_data, require_admin=require_admin)
+    sid = create_server_session(
+        access_token=access_token,
+        refresh_token=refresh_token,
+        require_admin=require_admin,
+        client_hash=_get_client_binding_hash(require_admin=require_admin),
+    )
     st.session_state["auth_session_id"] = sid
     st.session_state["_pending_cookie_set"] = (_session_cookie_name(require_admin), sid)
     st.session_state.pop("_pending_cookie_clear", None)
+    st.session_state.pop("_oauth_hash_scrubbed", None)
 
 
 def restore_session_from_cookie(require_admin: bool = False) -> bool:
     """
-    Khôi phục phiên đăng nhập tự động khi người dùng bấm F5 / Reload.
-    Đọc cookie ngay trong Python qua st.context.cookies nên giữ nguyên đúng URL endpoint hiện tại.
+    Khôi phục và tái kiểm tra phiên đăng nhập (chống phiên hết hạn / tài khoản bị khóa / thu hồi phiên).
+    Đọc cookie sid qua st.context.cookies nên giữ nguyên đúng URL endpoint hiện tại khi F5.
     """
+    cookie_name = _session_cookie_name(require_admin)
+    client_hash = _get_client_binding_hash(require_admin=require_admin)
+
     if is_authenticated():
+        sid = st.session_state.get("auth_session_id")
+        if sid and get_server_session(sid, require_admin=require_admin, client_hash=client_hash) is None:
+            clear_auth_session(require_admin=require_admin)
+            return False
+
+        token = st.session_state.get("auth_access_token") or ""
+        refresh_token = st.session_state.get("auth_refresh_token")
+        last_verified = float(st.session_state.get("auth_last_verified_at") or 0)
+        _, needs_refresh, _ = validate_jwt_claims(token, leeway_seconds=45)
+
+        if needs_refresh or (time.time() - last_verified) > 60:
+            ok, _, refreshed = (
+                refresh_auth_session(refresh_token)
+                if (needs_refresh and refresh_token)
+                else verify_access_token(token, refresh_token)
+            )
+            if not ok or not refreshed:
+                clear_auth_session(require_admin=require_admin)
+                return False
+
+            profile = refreshed.get("profile") or {}
+            if not profile.get("is_active", True) or (require_admin and not is_platform_admin(profile)):
+                clear_auth_session(require_admin=require_admin)
+                return False
+
+            st.session_state["auth_access_token"] = refreshed.get("access_token")
+            st.session_state["auth_refresh_token"] = refreshed.get("refresh_token")
+            st.session_state["auth_user"] = refreshed.get("user")
+            st.session_state["auth_profile"] = profile
+            st.session_state["auth_last_verified_at"] = time.time()
+            if sid:
+                touch_server_session(sid, refreshed.get("access_token"), refreshed.get("refresh_token"))
         return True
 
-    cookie_name = _session_cookie_name(require_admin)
     sid = _read_browser_cookie(cookie_name)
     if not sid:
         return False
 
-    store = _load_session_store()
-    entry = store.get(sid)
-    expected_scope = "admin" if require_admin else "user"
-    if not entry or entry.get("scope") != expected_scope:
+    entry = get_server_session(sid, require_admin=require_admin, client_hash=client_hash)
+    if not entry:
+        st.session_state["_pending_cookie_clear"] = cookie_name
         return False
 
-    ok, _, session_data = verify_access_token(
-        entry.get("access_token") or "",
-        entry.get("refresh_token"),
-    )
+    access_token = entry.get("access_token") or ""
+    refresh_token = entry.get("refresh_token")
+    _, needs_refresh, _ = validate_jwt_claims(access_token, leeway_seconds=45)
+
+    if needs_refresh and refresh_token:
+        ok, _, session_data = refresh_auth_session(refresh_token)
+    else:
+        ok, _, session_data = verify_access_token(access_token, refresh_token)
+
     if not ok or not session_data:
-        _delete_server_session(sid)
+        revoke_server_session(sid)
         st.session_state["_pending_cookie_clear"] = cookie_name
         return False
 
     profile = session_data.get("profile") or {}
-    if profile and not profile.get("is_active", True):
-        _delete_server_session(sid)
+    if not profile.get("is_active", True):
+        revoke_server_session(sid)
         st.session_state["_pending_cookie_clear"] = cookie_name
         return False
 
-    if require_admin and profile.get("role") != "admin":
-        _delete_server_session(sid)
+    if require_admin and not is_platform_admin(profile):
+        revoke_server_session(sid)
         st.session_state["_pending_cookie_clear"] = cookie_name
         return False
 
-    # Cập nhật token mới nếu vừa được refresh
-    entry["access_token"] = session_data.get("access_token")
-    entry["refresh_token"] = session_data.get("refresh_token")
-    entry["expires_at"] = time.time() + _SESSION_TTL_SECONDS
-    store[sid] = entry
-    _save_session_store(store)
-
+    touch_server_session(sid, session_data.get("access_token"), session_data.get("refresh_token"))
     st.session_state["auth_access_token"] = session_data.get("access_token")
     st.session_state["auth_refresh_token"] = session_data.get("refresh_token")
     st.session_state["auth_user"] = session_data.get("user")
     st.session_state["auth_profile"] = profile
     st.session_state["auth_session_id"] = sid
+    st.session_state["auth_last_verified_at"] = time.time()
     return True
+
+
+def _embed_hidden_iframe_script(script_body: str) -> None:
+    """Chạy JS đồng bộ cookie/URL qua st.iframe (thay thế st.components.v1.html đã deprecated)."""
+    html_doc = (
+        "<!DOCTYPE html><html><head><style>"
+        "html,body{margin:0;padding:0;overflow:hidden;background:transparent;}"
+        "</style></head><body>"
+        f"<script>{script_body}</script>"
+        "</body></html>"
+    )
+    if hasattr(st, "iframe"):
+        st.iframe(html_doc, width=1, height=1)
+    else:
+        st.html(html_doc)
 
 
 def sync_auth_cookie(require_admin: bool = False) -> None:
@@ -189,9 +215,8 @@ def sync_auth_cookie(require_admin: bool = False) -> None:
     else:
         return
 
-    components.html(
+    _embed_hidden_iframe_script(
         f"""
-        <script>
         (function() {{
             const cookieStr = "{target_name}={target_sid}; path=/; max-age={_SESSION_TTL_SECONDS}; SameSite=Lax";
             try {{
@@ -205,9 +230,7 @@ def sync_auth_cookie(require_admin: bool = False) -> None:
                 try {{ document.cookie = cookieStr; }} catch (e2) {{}}
             }}
         }})();
-        </script>
-        """,
-        height=0,
+        """
     )
 
 
@@ -215,9 +238,8 @@ def _flush_pending_cookie_clear() -> None:
     cookie_name = st.session_state.pop("_pending_cookie_clear", None)
     if not cookie_name:
         return
-    components.html(
+    _embed_hidden_iframe_script(
         f"""
-        <script>
         (function() {{
             const clearStr = "{cookie_name}=; path=/; max-age=0; SameSite=Lax";
             try {{
@@ -227,17 +249,15 @@ def _flush_pending_cookie_clear() -> None:
                 try {{ document.cookie = clearStr; }} catch (e2) {{}}
             }}
         }})();
-        </script>
-        """,
-        height=0,
+        """
     )
 
 
 def clear_auth_session(require_admin: bool = False) -> None:
-    """Xóa sạch phiên đăng nhập trên server, Supabase và đánh dấu xóa cookie trình duyệt."""
+    """Xóa sạch phiên đăng nhập trên server, thu hồi token Supabase và xóa cookie trình duyệt."""
     cookie_name = _session_cookie_name(require_admin)
     sid = st.session_state.get("auth_session_id") or _read_browser_cookie(cookie_name)
-    _delete_server_session(sid)
+    revoke_server_session(sid)
 
     token = st.session_state.get("auth_access_token")
     sign_out(token)
@@ -247,7 +267,12 @@ def clear_auth_session(require_admin: bool = False) -> None:
         "auth_user",
         "auth_profile",
         "auth_session_id",
+        "auth_last_verified_at",
+        "active_company_id",
+        "active_company_membership",
+        "_pending_company_invitations",
         "_pending_cookie_set",
+        "_oauth_hash_scrubbed",
         "_last_tracked_feature",
     ]:
         st.session_state.pop(key, None)
@@ -260,9 +285,11 @@ def is_authenticated() -> bool:
 
 def scrub_oauth_url_hash() -> None:
     """Xóa sạch #access_token=... khỏi thanh địa chỉ trình duyệt sau khi đã đăng nhập thành công."""
-    components.html(
+    if st.session_state.get("_oauth_hash_scrubbed"):
+        return
+    st.session_state["_oauth_hash_scrubbed"] = True
+    _embed_hidden_iframe_script(
         """
-        <script>
         (function() {
             try {
                 const win = window.top || window.parent;
@@ -271,14 +298,8 @@ def scrub_oauth_url_hash() -> None:
                 }
             } catch (e) {}
         })();
-        </script>
-        """,
-        height=0,
+        """
     )
-
-
-_PKCE_STORE_PATH = os.path.join(tempfile.gettempdir(), "smartdoc_pkce_store.json")
-_PKCE_TTL_SECONDS = 600
 
 
 def _get_client_pkce_key(require_admin: bool = False) -> str:
@@ -296,69 +317,28 @@ def _get_client_pkce_key(require_admin: bool = False) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
 
-def _load_pkce_store() -> Dict[str, Dict[str, Any]]:
-    now = time.time()
-    data: Dict[str, Dict[str, Any]] = {}
-    if os.path.exists(_PKCE_STORE_PATH):
-        try:
-            with open(_PKCE_STORE_PATH, "r", encoding="utf-8") as f:
-                raw = json.load(f)
-            if isinstance(raw, dict):
-                data = {
-                    k: v
-                    for k, v in raw.items()
-                    if isinstance(v, dict) and (now - float(v.get("ts", 0))) < _PKCE_TTL_SECONDS
-                }
-        except Exception:
-            data = {}
-    return data
-
-
-def _save_pkce_store(data: Dict[str, Dict[str, Any]]) -> None:
-    try:
-        with open(_PKCE_STORE_PATH, "w", encoding="utf-8") as f:
-            json.dump(data, f)
-    except Exception:
-        pass
-
-
 def _get_or_create_pkce_challenge(require_admin: bool = False) -> Tuple[str, str]:
-    """Lấy hoặc tạo mới cặp PKCE (verifier, challenge) cho trình duyệt hiện tại."""
+    """Lấy hoặc tạo mới cặp PKCE (verifier, challenge) được mã hóa cho trình duyệt hiện tại."""
     client_key = _get_client_pkce_key(require_admin=require_admin)
-    store = _load_pkce_store()
-    existing = store.get(client_key)
-    if existing and existing.get("verifier") and existing.get("challenge"):
+    existing = get_existing_pkce_challenge(client_key)
+    if existing:
         return existing["verifier"], existing["challenge"]
 
     verifier, challenge = generate_pkce_pair()
-    entry = {"verifier": verifier, "challenge": challenge, "ts": time.time()}
-    store[client_key] = entry
-    store[f"__latest_{'admin' if require_admin else 'user'}__"] = entry
-    _save_pkce_store(store)
+    store_pkce_verifier(client_key, verifier, challenge)
     return verifier, challenge
 
 
 def _pop_pkce_verifier(require_admin: bool = False) -> Optional[str]:
-    """Lấy và xóa code_verifier đã lưu khi Google OAuth trả về ?code=..."""
+    """Lấy một lần code_verifier đã mã hóa khi Google OAuth trả về ?code=..."""
     client_key = _get_client_pkce_key(require_admin=require_admin)
-    latest_key = f"__latest_{'admin' if require_admin else 'user'}__"
-    store = _load_pkce_store()
-
-    entry = store.pop(client_key, None)
-    if not entry:
-        entry = store.pop(latest_key, None)
-    else:
-        store.pop(latest_key, None)
-
-    _save_pkce_store(store)
-    return entry.get("verifier") if isinstance(entry, dict) else None
+    return pop_pkce_verifier(client_key)
 
 
 def handle_oauth_callback(require_admin: bool = False) -> Optional[str]:
     """
-    Xử lý callback khi Google OAuth chuyển hướng trở về Streamlit.
-    Hỗ trợ cả luồng PKCE (?code=...) trực tiếp trên server (ưu tiên, không bị chặn iframe)
-    và luồng query token dự phòng (?oauth_access_token=...).
+    Xử lý callback khi Google OAuth chuyển hướng trở về Streamlit qua OAuth 2.0 PKCE (?code=...).
+    Không nhận access_token qua URL query parameter.
     """
     params = st.query_params
 
@@ -368,7 +348,6 @@ def handle_oauth_callback(require_admin: bool = False) -> Optional[str]:
         st.query_params.clear()
         return f"Đăng nhập Google không thành công: {oauth_error}"
 
-    # 1. Luồng chuẩn OAuth 2.0 PKCE (?code=...) — Python đọc trực tiếp từ URL
     auth_code = params.get("code")
     if auth_code:
         st.query_params.clear()
@@ -382,27 +361,8 @@ def handle_oauth_callback(require_admin: bool = False) -> Optional[str]:
 
         if require_admin:
             profile = session_data.get("profile") or {}
-            if profile.get("role") != "admin":
+            if not is_platform_admin(profile):
                 sign_out(session_data.get("access_token"))
-                return "Tài khoản Google này không có quyền Quản trị viên (Admin)."
-
-        set_auth_session(session_data, require_admin=require_admin)
-        st.rerun()
-
-    # 2. Luồng dự phòng nếu có access_token trong query param
-    access_token = params.get("oauth_access_token")
-    refresh_token = params.get("oauth_refresh_token")
-
-    if access_token:
-        st.query_params.clear()
-        ok, msg, session_data = verify_access_token(access_token, refresh_token)
-        if not ok or not session_data:
-            return msg
-
-        if require_admin:
-            profile = session_data.get("profile") or {}
-            if profile.get("role") != "admin":
-                sign_out(access_token)
                 return "Tài khoản Google này không có quyền Quản trị viên (Admin)."
 
         set_auth_session(session_data, require_admin=require_admin)
@@ -420,11 +380,18 @@ def _check_google_provider_enabled() -> Optional[bool]:
     return None
 
 
-def render_auth_page(require_admin: bool = False, redirect_to: Optional[str] = None) -> None:
+def render_auth_page(
+    require_admin: bool = False,
+    redirect_to: Optional[str] = None,
+    default_tab: str = "login",
+    show_back_to_landing: bool = False,
+) -> None:
     """
     Hiển thị trang Đăng nhập / Đăng ký chuẩn Enterprise SaaS.
     - require_admin=False: Dùng cho app người dùng chính (Email + Google + Đăng ký).
     - require_admin=True: Dùng cho Admin Console tách biệt (chỉ đăng nhập tài khoản Admin).
+    - default_tab: 'login' | 'register' | 'forgot' để mở đúng tab theo URL (/login, /register, /forgot-password).
+    - show_back_to_landing: Hiển thị liên kết quay lại Landing Page (/).
     """
     _flush_pending_cookie_clear()
     oauth_err = handle_oauth_callback(require_admin=require_admin)
@@ -432,14 +399,47 @@ def render_auth_page(require_admin: bool = False, redirect_to: Optional[str] = N
     cfg = get_supabase_config()
     target_redirect = redirect_to or (cfg["admin_app_base_url"] if require_admin else cfg["app_base_url"])
 
+    # Ẩn sidebar trên cổng xác thực người dùng public để giao diện Auth cân đối toàn màn hình
+    hide_sidebar_css = (
+        ""
+        if require_admin
+        else """
+        [data-testid="stSidebar"],
+        [data-testid="stSidebarCollapsedControl"] {
+            display: none !important;
+        }
+        """
+    )
+
     # CSS riêng tinh gọn cho màn hình Auth
     st.markdown(
-        """
-        <style>
+        "<style>\n"
+        + hide_sidebar_css
+        + """
         .auth-brand-wrap {
             text-align: center;
             margin-top: 1.25rem;
             margin-bottom: 1.5rem;
+        }
+        .auth-back-link {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 13px;
+            font-weight: 600;
+            color: #475569 !important;
+            text-decoration: none !important;
+            padding: 6px 12px;
+            border-radius: 8px;
+            border: 1px solid #E2E8F0;
+            background: #FFFFFF;
+            margin-bottom: 14px;
+            transition: all 0.15s ease;
+        }
+        .auth-back-link:hover {
+            color: #0F172A !important;
+            border-color: #CBD5E1;
+            background: #F8FAFC;
         }
         .auth-logo-box {
             width: 46px;
@@ -515,17 +515,21 @@ def render_auth_page(require_admin: bool = False, redirect_to: Optional[str] = N
             else '<span class="badge-soft-neutral" style="margin-bottom: 8px;">ENTERPRISE AI SAAS</span>'
         )
 
-        st.markdown(
-            f"""
-            <div class="auth-brand-wrap">
-                <div class="auth-logo-box">S</div><br/>
-                {badge_html}
-                <h2 style="margin: 6px 0 4px 0; font-size: 24px; font-weight: 800; color: #0F172A;">{title_text}</h2>
-                <p style="margin: 0; font-size: 13.5px; color: #64748B;">{subtitle_text}</p>
-            </div>
-            """,
-            unsafe_allow_html=True,
+        back_link_html = (
+            '<a class="auth-back-link" href="/" target="_self">← Quay lại Trang giới thiệu</a><br/>'
+            if (show_back_to_landing and not require_admin)
+            else ""
         )
+        brand_header_html = (
+            '<div class="auth-brand-wrap">'
+            f'{back_link_html}'
+            '<div class="auth-logo-box">S</div><br/>'
+            f'{badge_html}'
+            f'<h2 style="margin: 6px 0 4px 0; font-size: 24px; font-weight: 800; color: #0F172A;">{title_text}</h2>'
+            f'<p style="margin: 0; font-size: 13.5px; color: #64748B;">{subtitle_text}</p>'
+            '</div>'
+        )
+        st.markdown(brand_header_html, unsafe_allow_html=True)
 
         if not is_supabase_configured():
             st.error("Chưa cấu hình SUPABASE_URL và SUPABASE_PUBLISHABLE_KEY trong file .env.")
@@ -563,11 +567,23 @@ def render_auth_page(require_admin: bool = False, redirect_to: Optional[str] = N
             if require_admin:
                 _render_login_form(require_admin=True)
             else:
-                tab_login, tab_signup = st.tabs(["Đăng nhập", "Đăng ký tài khoản"])
+                _tab_labels = ["Đăng nhập", "Đăng ký tài khoản", "Quên mật khẩu"]
+                _tab_map = {
+                    "login": "Đăng nhập",
+                    "register": "Đăng ký tài khoản",
+                    "forgot": "Quên mật khẩu",
+                }
+                _selected_tab = _tab_map.get((default_tab or "login").strip().lower(), "Đăng nhập")
+                try:
+                    tab_login, tab_signup, tab_forgot = st.tabs(_tab_labels, default=_selected_tab)
+                except TypeError:
+                    tab_login, tab_signup, tab_forgot = st.tabs(_tab_labels)
                 with tab_login:
                     _render_login_form(require_admin=False)
                 with tab_signup:
                     _render_signup_form(redirect_to=target_redirect)
+                with tab_forgot:
+                    _render_forgot_password_form(redirect_to=target_redirect)
 
         st.markdown(
             """
@@ -650,6 +666,16 @@ def _render_signup_form(redirect_to: Optional[str] = None) -> None:
             st.rerun()
         else:
             st.success(msg)
+
+
+def _render_forgot_password_form(redirect_to: Optional[str] = None) -> None:
+    with st.form("smartdoc_forgot_password_form", clear_on_submit=False):
+        email = st.text_input("Email đã đăng ký", placeholder="ban@congty.com", key="forgot_pw_email_input")
+        submit = st.form_submit_button("Gửi liên kết khôi phục mật khẩu", use_container_width=True)
+    if submit:
+        with st.spinner("Đang gửi yêu cầu khôi phục mật khẩu..."):
+            ok, msg = request_password_reset(email, redirect_to=redirect_to)
+        st.success(msg) if ok else st.error(msg)
 
 
 def render_sidebar_user_card() -> None:
