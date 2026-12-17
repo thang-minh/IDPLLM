@@ -1,9 +1,9 @@
 # ui_modules/pdf_editor_ui.py
+import os
 import streamlit as st
 import fitz # Để lấy số trang, kích thước trang
 import io
 from PIL import Image # <<<< ----- THÊM DÒNG IMPORT NÀY Ở ĐÂY
-
 from logic.pdf_utils import manipulate_pdf_pages, add_text_overlay_to_page, get_page_list 
 # (Hoặc logic.pdf_edit_logic nếu bạn tạo file riêng)
 # Đảm bảo get_page_list cũng được import nếu manipulate_pdf_pages hoặc các hàm khác cần nó

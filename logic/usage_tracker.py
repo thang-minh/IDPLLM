@@ -28,10 +28,16 @@ def track_feature_navigation(feature_name: str, feature_group: str) -> bool:
         return False
 
     last_tracked = st.session_state.get("_last_tracked_feature")
-    if last_tracked == feature_name:
+    active_company_id = st.session_state.get("active_company_id")
+    track_key = f"{active_company_id or 'personal'}::{feature_name}"
+    if last_tracked == track_key:
         return False
 
-    st.session_state["_last_tracked_feature"] = feature_name
+    st.session_state["_last_tracked_feature"] = track_key
+    meta: Dict[str, Any] = {"source": "app_router"}
+    if active_company_id:
+        meta["company_id"] = active_company_id
+
     return insert_feature_usage_log(
         user_id=user["id"],
         access_token=access_token or "",
@@ -39,7 +45,7 @@ def track_feature_navigation(feature_name: str, feature_group: str) -> bool:
         feature_group=feature_group,
         action_type="open_feature",
         status="success",
-        metadata={"source": "app_router"},
+        metadata=meta,
     )
 
 
@@ -58,6 +64,10 @@ def track_feature_action(
     if not user or not user.get("id"):
         return False
 
+    meta = dict(metadata or {})
+    if st.session_state.get("active_company_id") and "company_id" not in meta:
+        meta["company_id"] = st.session_state.get("active_company_id")
+
     return insert_feature_usage_log(
         user_id=user["id"],
         access_token=access_token or "",
@@ -65,5 +75,5 @@ def track_feature_action(
         feature_group=feature_group,
         action_type=action_type,
         status=status,
-        metadata=metadata or {},
+        metadata=meta,
     )

@@ -40,3 +40,7 @@ __pycache__/
 *.joblib
 *.pt
 *.pth
+# Encrypted runtime session store & local DBs
+.smartdoc_sessions/
+*.enc
+data/*.db

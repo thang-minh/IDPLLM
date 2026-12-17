@@ -5,7 +5,7 @@ import zipfile # Để nén các file PDF đã tách thành một file ZIP
 import re # Để phân tích chuỗi khoảng trang
 import fitz  # PyMuPDF
 from PIL import Image, ImageEnhance, ImageDraw, ImageFont # Thêm ImageDraw, ImageFont
-import io
+import os
 import math # Cho xoay
 
 # ... (các hàm merge_pdfs và parse_page_ranges giữ nguyên) ...
