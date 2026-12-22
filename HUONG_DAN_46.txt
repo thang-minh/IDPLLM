@@ -1,0 +1,31 @@
+SMARTDOC | THỰC NGHIỆM MỤC 4.6
+
+1. Sao chép do_muc_46.py và thư mục mau_46 vào cùng thư mục với app.py.
+Nếu đã có thư mục mau_46, giữ bản cũ ở vị trí khác. Tránh gửi nhầm tệp riêng tư.
+Không cần thay app.py, cũng không cần mở Streamlit. Chạy trong Terminal PowerShell ở thư mục dự án.
+
+2. Dùng môi trường Python của SmartDoc
+.\venv\Scripts\Activate.ps1
+python -m pip install openpyxl python-dotenv groq
+
+3. Hiệu năng xử lý
+python do_muc_46.py batch
+
+Kết quả nằm trong reports/chapter4/batch_*.xlsx. Chỉ mở khi lệnh kết thúc.
+Lần khởi động 1 tệp không tính vào kết quả. Script dùng perf_counter để đo run_batch từ bộ nhớ (đọc nội dung, OCR nếu cần, phân loại), không kể thời gian tải tệp qua web, xuất Excel hoặc trích xuất bằng Groq. Nếu model được ứng dụng nạp lại bên trong run_batch, thời gian này vẫn được tính. Giữ nguyên cấu hình máy và dữ liệu cho các lượt. Mỗi cỡ lô dùng các tệp đầu theo thứ tự tên, lặp 3 lần.
+Hoàn tất = classified và pending_review. Cột cần duyệt là một phần của tổng hoàn tất. 60/60 nghĩa là 20 tệp x 3 lần, không phải 60 tài liệu khác nhau. Thông lượng tính theo tổng lượt hoàn tất trên tổng thời gian của 3 lần. Không dùng số này để kết luận về độ chính xác.
+Nếu chỉ có 5 tệp, thử python do_muc_46.py batch --n 5
+Để đo riêng bộ gồm 20 ảnh quét trong thư mục mau_scan, chạy python do_muc_46.py batch --folder mau_scan
+
+4. Nhu cầu sử dụng Groq trong bước trích xuất
+python do_muc_46.py ai
+Chỉ chạy cục bộ và xem số lượt dự kiến. Tối đa 10 tệp đầu theo tên, loại tệp lỗi, cần duyệt nhãn, không có schema hoặc dài quá giới hạn. Tất cả phương pháp so sánh dùng chung tập đủ điều kiện trong một lần chạy. Tệp đầu vào và trạng thái được tính lại mỗi lần gọi script.
+Khi có GROQ_API_KEY trong .env, đã kiểm tra toàn bộ tệp và đồng ý sử dụng hạn mức, chạy
+python do_muc_46.py ai --send
+Lệnh gửi văn bản trích xuất tới Groq, tối đa 20 lượt thử theo phiên bản đã kiểm tra. Không gửi dữ liệu thật nếu chưa được phép. Mỗi lần chạy lại có thể tốn thêm lượt.
+Local-only dùng quy tắc tại máy. LLM-only là đối chứng yêu cầu Groq trích xuất toàn bộ trường của schema đã chọn. Hybrid chỉ yêu cầu những trường còn thiếu hoặc cần kiểm tra theo target_fields smart, vẫn gửi văn bản tài liệu. Chỉ so sánh tài nguyên trích xuất, chưa đo độ đúng hoặc chi phí vận hành máy. Số lượt thử do script ghi lại, không phải số giao dịch tính tiền.
+Kết quả reports/chapter4/ai_*.xlsx. Nếu gặp lỗi, dừng sớm, chỉ xem Nhật ký API, không dùng bảng chưa đủ ba dòng. Khi API thiếu usage, tổng token và chi phí tương ứng để trống. Để quy đổi USD, nhập giá đầu vào và đầu ra theo triệu token của model tại ngày chạy vào A2 và B2 của trang Đơn giá. Giữ trống khi chưa có giá. Phí giả định theo token, không phải hóa đơn thực trả.
+
+5. Bộ mẫu
+20 hóa đơn tiếng Việt giả lập, mỗi tệp một trang PDF có lớp chữ. Hai cách ghi nhãn mã thuế bên mua được xen kẽ để kiểm tra quy tắc. Không dùng bộ mẫu này để suy rộng cho PDF scan, nhiều bố cục hay tài liệu thật. Không dùng làm tập đánh giá độ chính xác phân loại đa lớp.
+Công cụ được xây dựng theo phiên bản có logic.batch_processing_logic.run_batch, logic.structured_extraction_logic.extract_record, logic.hybrid_extraction_logic.groq_extract và _request_groq. Nếu đã thay đổi các hàm này sau khi gộp nhánh cần đối chiếu lại trước khi chạy.
